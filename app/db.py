@@ -93,6 +93,14 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("monitors", "tempest_station_id",
      'INTEGER REFERENCES "{schema}".tempest_stations(id) ON DELETE CASCADE'),
     ("monitors", "tempest_field", "VARCHAR(48)"),
+    ("monitors", "kind", "VARCHAR(8) NOT NULL DEFAULT 'numeric'"),
+    ("monitors", "qlab_host", "VARCHAR(255)"),
+    ("monitors", "qlab_port", "INTEGER"),
+    ("monitors", "qlab_passcode", "VARCHAR(64)"),
+    ("monitors", "qlab_workspace", "VARCHAR(128)"),
+    ("monitors", "qlab_events", "TEXT"),
+    ("monitors", "syslog_forward", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ("monitors", "syslog_app_name", "VARCHAR(48)"),
 )
 
 

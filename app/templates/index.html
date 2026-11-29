@@ -37,7 +37,7 @@
 {% if groups|length > 1 or name %}<h2 class="tile-group" data-group>{{ name or ('Uncategorised' if group_by == 'category' else 'Other') }}</h2>{% endif %}
 <section class="tiles">
   {% for m in group %}
-  <a class="tile {{ '' if m.enabled else 'is-disabled' }}" id="tile-{{ m.id }}"
+  <a class="tile {{ '' if m.enabled else 'is-disabled' }}{{ ' is-log' if m.is_log }}" id="tile-{{ m.id }}"
      href="{{ url_for('web.monitor_dashboard', mid=m.id) }}" style="--tile-color: {{ m.display_color }}"
      data-id="{{ m.id }}" data-decimals="{{ m.decimal_places if m.decimal_places is not none else '' }}"
      data-stale-after="{{ m.stale_after }}" data-filter="{{ (m.name ~ ' ' ~ m.unit ~ ' ' ~ (m.location or '') ~ ' ' ~ (m.category or '') ~ ' ' ~ (m.description or ''))|lower }}"
@@ -48,7 +48,11 @@
       <span class="tile-alert" hidden></span>
       <span class="tile-type">{{ m.listener_type|upper }}</span>
     </div>
+    {% if m.is_log %}
+    <div class="tile-value tile-log"><span class="v">—</span><span class="u"></span><span class="trend"></span></div>
+    {% else %}
     <div class="tile-value"><span class="v">—</span> <span class="u">{{ m.unit }}</span><span class="trend"></span></div>
+    {% endif %}
     <canvas class="spark" aria-hidden="true"></canvas>
     <div class="tile-foot">
       <span class="ago">{{ 'disabled' if not m.enabled else 'waiting for data…' }}</span>
@@ -90,9 +94,10 @@
           {% endif %}
         </td>
         <td class="actions">
-          <a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">Dashboard</a>
+          {% if not m.is_log %}<a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">Dashboard</a>{% endif %}
+          {% if m.is_log %}<a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">Log</a>{% else %}
           <a href="{{ url_for('web.monitor_query', mid=m.id) }}">Query</a>
-          <a href="{{ url_for('web.reports', ids=m.id) }}">Report</a>
+          <a href="{{ url_for('web.reports', ids=m.id) }}">Report</a>{% endif %}
           <a href="{{ url_for('web.monitor_edit', mid=m.id) }}">Edit</a>
           <form method="post" action="{{ url_for('web.monitor_toggle', mid=m.id) }}" class="inline">
             <button type="submit" class="link">{{ 'Disable' if m.enabled else 'Enable' }}</button>
@@ -130,6 +135,7 @@
   function paint(t, now) {
     const d = t.data;
     if (!d) return;
+    if (d.kind === 'log') return paintLog(t, d, now);
     const txt = Spot.fmtValue(d.value, t.decimals);
     if (t.v.textContent !== txt && t.v.textContent !== '—') {
       // Brief flash in the monitor's colour when the value changes.
@@ -151,6 +157,29 @@
     } else {
       t.range.textContent = '';
     }
+    const alerts = d.alerts || [];
+    t.el.classList.toggle('is-alerting', alerts.some(a => !a.acknowledged));
+    t.el.classList.toggle('is-acked', alerts.length > 0 && alerts.every(a => a.acknowledged));
+    t.alert.hidden = !alerts.length;
+    t.alert.textContent = alerts.map(a => a.kind.toUpperCase()).join(' · ');
+    t.alert.title = alerts.map(a => a.message).join('\n');
+    Spot.sparkline(t.spark, d.spark, Object.assign({ color: t.color, fill: Spot.alpha(t.color, 0.15) }, sparkWindow));
+  }
+
+  // Log monitors: the newest line, and lines per minute over the hour.
+  function paintLog(t, d, now) {
+    const txt = d.label || '—';
+    if (t.v.textContent !== txt && t.v.textContent !== '—') {
+      t.el.classList.remove('tick'); void t.el.offsetWidth; t.el.classList.add('tick');
+    }
+    t.v.textContent = txt;
+    t.v.title = txt;
+    const age = d.ts ? now - new Date(d.ts).valueOf() : Infinity;
+    let state = 'none';
+    if (d.ts) state = age <= t.staleAfter ? 'fresh' : (age <= t.staleAfter * 12 ? 'stale' : 'old');
+    t.el.dataset.state = t.disabled ? 'disabled' : state;
+    t.ago.textContent = t.disabled ? 'disabled' : (d.ts ? `last line ${Spot.timeAgo(d.ts, now)}` : 'no lines yet');
+    t.range.textContent = `${Spot.fmtInt(d.count || 0)} in 1h`;
     const alerts = d.alerts || [];
     t.el.classList.toggle('is-alerting', alerts.some(a => !a.acknowledged));
     t.el.classList.toggle('is-acked', alerts.length > 0 && alerts.every(a => a.acknowledged));

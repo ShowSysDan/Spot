@@ -26,11 +26,14 @@ from ..modbus import (
 )
 from .. import alert_actions
 from .. import tempest
+from .. import logforward
+from .. import qlab
+from ..qlab import QLabManager
 from ..tempest import TempestManager
 from ..alerts import KINDS as ALERT_KINDS, active_alerts_by_monitor
 from .. import logging_config as logcfg
 from .. import units
-from ..models import Alert, AlertAction, ApiKey, ModbusDevice, Monitor, Show, TempestStation
+from ..models import Alert, AlertAction, ApiKey, ModbusDevice, Monitor, Reading, Show, TempestStation
 from ..notify import callback_url_problem, one_line, post_json
 from ..shows import (
     MAX_SHOW_SECONDS,
@@ -90,7 +93,9 @@ def _same_origin_posts():
     return None
 
 
-VALID_LISTENER_TYPES = ("http", "tcp", "udp", "modbus", "tempest")
+VALID_LISTENER_TYPES = ("http", "tcp", "udp", "modbus", "tempest", "qlab")
+# Listener types whose messages may be stored as a log (text) instead of numbers.
+LOG_CAPABLE_TYPES = ("http", "tcp", "udp", "qlab")
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +183,10 @@ def _tempest() -> TempestManager:
     return current_app.config["SPOT_TEMPEST"]
 
 
+def _qlab() -> QLabManager:
+    return current_app.config["SPOT_QLAB"]
+
+
 # A monitor whose newest reading is older than this is shown as "stale" on
 # the home page. Modbus monitors use 3x their device's poll interval instead,
 # since Spot knows exactly how often those should report; Tempest monitors
@@ -208,6 +217,10 @@ def index():
                 v["stale_after"] = max(30, 3 * m.modbus_device.poll_interval_seconds)
             elif m.listener_type == "tempest":
                 v["stale_after"] = _tempest_stale_after(m.tempest_field)
+            elif v["is_log"]:
+                # Logs are bursty (a show, then silence for days): only a
+                # no-data alert says how quiet is too quiet.
+                v["stale_after"] = m.alert_stale_seconds or NEVER_STALE_SECONDS
             else:
                 v["stale_after"] = STALE_AFTER_SECONDS
             # Sort key for grouping tiles: named groups A-Z, unassigned last.
@@ -215,6 +228,7 @@ def index():
             rows.append(v)
     rows.sort(key=lambda r: (r["group_key"] == "", r["group_key"].lower(), r["name"].lower()))
     statuses = _manager().status()
+    statuses.update(_qlab().status())
     for r in rows:
         r["listener_alive"] = statuses.get(r["id"], False)
     groups: dict[str, list[dict]] = {}
@@ -289,12 +303,17 @@ def _monitor_form(mid: int | None):
                            tempest_stations=stations,
                            tempest_groups=tempest.fields_by_message(),
                            tempest_catalogue=tempest.catalogue(),
+                           log_capable_types=LOG_CAPABLE_TYPES,
+                           qlab_events=qlab.EVENTS, qlab_default_port=qlab.DEFAULT_PORT,
+                           qlab_selected=qlab.parse_events(data.get("qlab_events") if data else None),
+                           forward_address=logforward.ForwardSettings.load().address,
                            locations=locations, categories=categories, palette=PALETTE)
 
 
 @bp.route("/monitors/<int:mid>/delete", methods=["POST"])
 def monitor_delete(mid: int):
     _manager().stop_monitor(mid)
+    _qlab().stop(mid)
     station_id = None
     with session_scope() as s:
         m = s.get(Monitor, mid)
@@ -303,6 +322,7 @@ def monitor_delete(mid: int):
             log.info("monitor deleted: %s id=%d", m.name, mid)
             s.delete(m)
     _tempest().refresh(station_id)
+    logforward.reload()
     flash("Monitor deleted.", "success")
     return redirect(url_for("web.index"))
 
@@ -315,12 +335,15 @@ def monitor_toggle(mid: int):
         info = monitor_view(m)
     if info["enabled"]:
         _manager().start_monitor(info["id"], info["name"], info["listener_type"],
-                                 info["port"], info["value_regex"])
+                                 info["port"], info["value_regex"], info["kind"])
+        _qlab().start(info)
         log.info("monitor enabled: %s id=%d", info["name"], info["id"])
     else:
         _manager().stop_monitor(info["id"])
+        _qlab().stop(info["id"])
         log.info("monitor disabled: %s id=%d", info["name"], info["id"])
     _tempest().refresh(info["tempest_station_id"])
+    logforward.reload()
     flash(f"{info['name']} {'enabled' if info['enabled'] else 'disabled'}.", "success")
     return redirect(_safe_next() or url_for("web.index"))
 
@@ -330,19 +353,47 @@ def monitor_detail(mid: int):
     cfg = current_app.config["SPOT"]
     with session_scope() as s:
         data = monitor_view(get_monitor_or_404(s, mid))
-    data["listener_alive"] = _manager().status().get(mid, False)
+    data["listener_alive"] = (_qlab().status() if data["listener_type"] == "qlab"
+                              else _manager().status()).get(mid, False)
     data["effective_retention_days"] = effective_retention(
         data["retention_days"], cfg.default_retention_days
     )
     data["default_retention_days"] = cfg.default_retention_days
     alerts = active_alerts_by_monitor().get(mid, [])
-    return render_template("monitor_detail.html", monitor=data, alerts=alerts)
+    qlab_live = _qlab_live(mid) if data["listener_type"] == "qlab" else None
+    fwd = logforward.ForwardSettings.load() if data["is_log"] else None
+    return render_template("monitor_detail.html", monitor=data, alerts=alerts,
+                           qlab_live=qlab_live, qlab_events=qlab.EVENTS,
+                           forward_address=fwd.address if fwd else None)
+
+
+def _qlab_live(mid: int) -> dict | None:
+    snap = _qlab().snapshot(mid)
+    if snap is None:
+        return None
+    snap["last_packet"] = _ago_text(snap["last_packet_at"])
+    snap["last_event"] = _ago_text(snap["last_event_at"])
+    snap["recent"] = [{"ts": format_local(ts, "%m-%d %H:%M:%S"), "line": line}
+                      for ts, line in reversed(snap["recent"])]
+    for k in ("started_at", "last_packet_at", "last_event_at"):
+        snap[k] = format_local(snap[k]) if snap[k] else None
+    return snap
+
+
+@bp.route("/monitors/<int:mid>/qlab.json")
+def monitor_qlab_live(mid: int):
+    """What the QLab client has seen; polled by the monitor page."""
+    with session_scope() as s:
+        get_monitor_or_404(s, mid)
+    return jsonify(_qlab_live(mid) or {"alive": False})
 
 
 @bp.route("/monitors/<int:mid>/dashboard")
 def monitor_dashboard(mid: int):
     with session_scope() as s:
         data = monitor_view(get_monitor_or_404(s, mid))
+    if data["is_log"]:
+        return render_template("log_dashboard.html", monitor=data)
     return render_template("dashboard.html", monitor=data)
 
 
@@ -363,7 +414,8 @@ def wall():
     locations = sorted({m["location"] for m in all_monitors if m["location"]})
     categories = sorted({m["category"] for m in all_monitors if m["category"]}, key=str.lower)
     shown = [m for m in all_monitors
-             if (not location or m["location"] == location)
+             if not m["is_log"]  # text lines aren't a big number; see the monitor's log
+             and (not location or m["location"] == location)
              and (not category or m["category"] == category)
              and (not ids or m["id"] in ids)]
     title = " · ".join(x for x in (location, category) if x) or "All monitors"
@@ -619,7 +671,9 @@ def show_edit(sid: int):
 def _show_form(sid: int | None, prefill: dict | None):
     with session_scope() as s:
         show = show_view(_get_show_or_404(s, sid)) if sid is not None else prefill
-        monitors = [monitor_view(m) for m in s.scalars(select(Monitor).order_by(Monitor.name))]
+        # Shows chart and summarise values; log monitors have none.
+        monitors = [monitor_view(m) for m in s.scalars(
+            select(Monitor).where(Monitor.kind != "log").order_by(Monitor.name))]
     for m in monitors:
         m["location_key"] = m["location"] or ""
     return render_template("show_form.html", show=show, is_new=sid is None,
@@ -819,7 +873,31 @@ def logging_settings():
     return render_template("logging.html", settings=logcfg.current_settings(), status=st,
                            categories=logcfg.CATEGORIES, levels=list(logcfg.LEVELS),
                            facilities=logcfg.FACILITIES, entries=entries,
-                           env=logcfg.env_settings(cfg), level=level, category=category)
+                           env=logcfg.env_settings(cfg), level=level, category=category,
+                           forward=logforward.ForwardSettings.load(),
+                           forward_status=(logforward.get().status() if logforward.get() else None))
+
+
+@bp.route("/setup/logging/forward", methods=["POST"])
+def logging_forward():
+    """Where log monitors with "forward to syslog" send their lines."""
+    address = _form_str("forward_address")
+    protocol = _form_str("forward_protocol", "udp").lower()
+    facility = _form_str("forward_facility", "local1").lower()
+    if protocol not in ("udp", "tcp") or facility not in logcfg.FACILITIES:
+        flash("Unknown transport or facility.", "error")
+    elif address and (re.fullmatch(r"\[?[A-Za-z0-9_.:-]+\]?:\d{1,5}", address) is None
+                      or logforward.address_problem(address)):
+        flash("Forwarding destination must look like host:port (e.g. fetchlog:514), or be blank"
+              + (f": {logforward.address_problem(address)}." if logforward.address_problem(address) else "."),
+              "error")
+    else:
+        logforward.ForwardSettings(address=address, protocol=protocol, facility=facility).save()
+        logforward.reload()
+        log.info("log forwarding changed: %s %s facility=%s",
+                 protocol, address or "(off)", facility)
+        flash("Log forwarding saved." if address else "Log forwarding turned off.", "success")
+    return redirect(url_for("web.logging_settings") + "#forward")
 
 
 def _logging_form() -> "logcfg.LogSettings":
@@ -938,6 +1016,8 @@ def setup_test_webhook():
 def monitor_query(mid: int):
     with session_scope() as s:
         data = monitor_view(get_monitor_or_404(s, mid))
+    if data["is_log"]:
+        return redirect(url_for("web.monitor_dashboard", mid=mid))  # the log view has search & export
     return render_template("query.html", monitor=data)
 
 
@@ -989,7 +1069,8 @@ def storage():
 def reports():
     """Compare monitors on one chart and export PDF/CSV reports."""
     with session_scope() as s:
-        rows = [monitor_view(m) for m in s.query(Monitor).order_by(Monitor.name).all()]
+        rows = [monitor_view(m) for m in s.query(Monitor).filter(Monitor.kind != "log")
+                .order_by(Monitor.name).all()]
         recent_shows = [show_view(x) for x in s.scalars(
             select(Show).where(Show.starts_at <= datetime.now(timezone.utc))
             .order_by(Show.starts_at.desc()).limit(50))]
@@ -1466,6 +1547,38 @@ def _save_monitor(mid: int | None):
         # The unit comes from the sensor's own list (°C or °F, m/s or mph, …).
         unit = _form_str("tempest_unit") or unit
 
+    # QLab is always a log; Modbus and Tempest are always numbers.
+    kind = "log" if listener_type == "qlab" else _form_str("kind", "numeric")
+    _check(kind in ("numeric", "log"), "Unknown monitor kind.")
+    _check(kind == "numeric" or listener_type in LOG_CAPABLE_TYPES,
+           "Only HTTP, TCP, UDP and QLab monitors can record a log.")
+    qlab_host = qlab_passcode = qlab_workspace = qlab_events = None
+    qlab_port: int | None = None
+    if listener_type == "qlab":
+        qlab_host = _form_str("qlab_host")[:255] or None
+        _check(bool(qlab_host) and re.fullmatch(r"[A-Za-z0-9_.-]+", qlab_host) is not None
+               and ".." not in qlab_host and all(len(p) <= 63 for p in qlab_host.split(".")),
+               "QLab host: the QLab Mac's IPv4 address or host name (IPv6 isn't supported).")
+        port_err = "QLab port must be 1–65535 (QLab listens on 53000)."
+        qlab_port = _form_int("qlab_port", str(qlab.DEFAULT_PORT), port_err)
+        _check(1 <= qlab_port <= 65535, port_err)
+        qlab_passcode = _form_str("qlab_passcode")[:64] or None
+        qlab_workspace = _form_str("qlab_workspace")[:128] or None
+        _check(qlab_workspace is None or re.fullmatch(r"[A-Za-z0-9_.-]+", qlab_workspace) is not None,
+               "Workspace ID: letters, digits, '-', '_' or '.' only (or blank for the front workspace).")
+        chosen = [k for k in request.form.getlist("qlab_events") if k in qlab.EVENT_MAP]
+        _check(bool(chosen), "Choose at least one QLab event to record.")
+        qlab_events = ",".join(chosen)
+        unit = "events"
+    if kind == "log":
+        value_regex = None
+        if listener_type != "qlab":
+            unit = "lines"
+    syslog_forward = kind == "log" and bool(request.form.get("syslog_forward"))
+    syslog_app_name = _form_str("syslog_app_name")[:48] or None
+    _check(syslog_app_name is None or re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", syslog_app_name) is not None,
+           "Syslog app name: letters, digits, '.', '_' or '-' (no spaces).")
+
     retention_err = "Retention must be a positive integer (days), or blank for keep-forever."
     retention_days = _form_int("retention_days", None, retention_err)
     _check(retention_days is None or retention_days >= 1, retention_err)
@@ -1482,6 +1595,9 @@ def _save_monitor(mid: int | None):
 
     alert_high = _form_float("alert_high", "High alert threshold must be a number.")
     alert_low = _form_float("alert_low", "Low alert threshold must be a number.")
+    if kind == "log":  # nothing to compare: only the no-data alert applies
+        alert_high = alert_low = None
+        decimal_places = None
     _check(alert_high is None or alert_low is None or alert_low < alert_high,
            "The low alert threshold must be below the high one.")
     window_err = "Alert averaging window must be 0–86400 seconds."
@@ -1503,6 +1619,11 @@ def _save_monitor(mid: int | None):
         existing = get_monitor_or_404(s, mid) if mid is not None else None
         existing_port = existing.port if existing is not None else None
         old_station_id = existing.tempest_station_id if existing is not None else None
+        if existing is not None and existing.kind != kind:
+            has_data = s.scalar(select(func.count()).select_from(
+                select(Reading.id).where(Reading.monitor_id == mid).limit(1).subquery()))
+            _check(not has_data, "This monitor already has readings, so it can't switch between "
+                   "numbers and a log. Delete its data first, or make a new monitor.")
         port = _assign_port(s, mid, listener_type, existing_port, cfg.web_port)
 
         fields = dict(name=name, description=description, unit=unit,
@@ -1517,7 +1638,11 @@ def _save_monitor(mid: int | None):
                       location=location, category=category, color=color,
                       alert_high=alert_high, alert_low=alert_low,
                       alert_window_seconds=alert_window or None,
-                      alert_stale_seconds=alert_stale)
+                      alert_stale_seconds=alert_stale,
+                      kind=kind, qlab_host=qlab_host, qlab_port=qlab_port,
+                      qlab_passcode=qlab_passcode, qlab_workspace=qlab_workspace,
+                      qlab_events=qlab_events, syslog_forward=syslog_forward,
+                      syslog_app_name=syslog_app_name)
         if mid is None:
             m = Monitor(**fields)
             s.add(m)
@@ -1534,11 +1659,14 @@ def _save_monitor(mid: int | None):
 
     if mid is not None:
         _manager().stop_monitor(info["id"])
+        _qlab().stop(info["id"])
     if info["enabled"]:
         _manager().start_monitor(info["id"], info["name"], info["listener_type"],
-                                 info["port"], info["value_regex"])
+                                 info["port"], info["value_regex"], info["kind"])
+        _qlab().start(info)
     for station_id in {old_station_id, info["tempest_station_id"]}:
         _tempest().refresh(station_id)
+    logforward.reload()
 
     flash("Monitor saved.", "success")
     return redirect(url_for("web.monitor_detail", mid=info["id"]))

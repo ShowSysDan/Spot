@@ -75,6 +75,15 @@
       Setup → Tempest stations.
     </small>
   </label>
+  <label id="kind_field">Records
+    <select name="kind" id="kind">
+      <option value="numeric" {% if not (monitor and monitor.kind == 'log') %}selected{% endif %}>Numbers — readings to chart</option>
+      <option value="log" {% if monitor and monitor.kind == 'log' %}selected{% endif %}>Log — text lines, shown as a searchable log</option>
+    </select>
+    <small class="muted">A log monitor stores every message as a line of text (never charted) and can forward
+      each line to a syslog server such as FetchLog. QLab monitors are always logs.
+      A monitor that already has data can't switch.</small>
+  </label>
   {% if monitor and monitor.port %}
   <label>Port
     <input type="text" value="{{ monitor.port }}" readonly class="readonly-input">
@@ -168,6 +177,63 @@
       </small>
     </label>
   </fieldset>
+  <fieldset id="qlab_fields" class="group">
+    <legend>QLab</legend>
+    <p class="muted">Spot asks QLab for its <em>show control broadcast</em> over OSC/UDP and records each event
+      (e.g. <code>GO 24 · intro music (Audio)</code>). It re-sends <code>/listen</code> and
+      <code>/udpKeepAlive</code> every {{ 20 }} s, since QLab forgets UDP clients after 61 s.
+      Turn on OSC access in QLab's Workspace Settings → Network.</p>
+    <div class="form-row">
+      <label>QLab host
+        <input type="text" name="qlab_host" value="{{ monitor.qlab_host if monitor and monitor.qlab_host else '' }}"
+               placeholder="QLab Mac's IP, e.g. 10.0.20.15">
+      </label>
+      <label>OSC port
+        <input type="number" name="qlab_port" min="1" max="65535"
+               value="{{ monitor.qlab_port if monitor and monitor.qlab_port else qlab_default_port }}">
+      </label>
+    </div>
+    <div class="form-row">
+      <label>Passcode (optional)
+        <input type="text" name="qlab_passcode" maxlength="64" autocomplete="off"
+               value="{{ monitor.qlab_passcode if monitor and monitor.qlab_passcode else '' }}"
+               placeholder="if the workspace's OSC access needs one">
+      </label>
+      <label>Workspace ID (optional)
+        <input type="text" name="qlab_workspace" maxlength="128"
+               value="{{ monitor.qlab_workspace if monitor and monitor.qlab_workspace else '' }}"
+               placeholder="blank = the front workspace">
+      </label>
+    </div>
+    <div class="field">
+      <span>Events to record</span>
+      <div class="check-grid">
+        {% for e in qlab_events %}
+        <label class="checkbox"><input type="checkbox" name="qlab_events" value="{{ e.key }}"
+          {% if e.key in qlab_selected %}checked{% endif %}> {{ e.label }}{% if e.key == 'playhead' %} <span class="muted">(busy: every playhead move)</span>{% endif %}</label>
+        {% endfor %}
+      </div>
+    </div>
+  </fieldset>
+  <fieldset id="forward_fields" class="group">
+    <legend>Forward to syslog</legend>
+    <label class="checkbox">
+      <input type="checkbox" name="syslog_forward" {% if monitor and monitor.syslog_forward %}checked{% endif %}>
+      Send each new line to the log forwarding server
+    </label>
+    <label>Syslog app name (optional)
+      <input type="text" name="syslog_app_name" maxlength="48" pattern="[A-Za-z0-9_.\-]{1,48}"
+             value="{{ monitor.syslog_app_name if monitor and monitor.syslog_app_name else '' }}"
+             placeholder="blank = qlab for QLab monitors, spot-log otherwise">
+    </label>
+    <small class="muted">
+      {% if forward_address %}Lines go to <code>{{ forward_address }}</code> (set on
+      <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>), with this monitor's name as the host name.
+      {% else %}<span class="off">No forwarding server is set yet</span> — add one on
+      <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>.{% endif %}
+      Spot keeps its own copy for the retention period below either way.
+    </small>
+  </fieldset>
   <label id="regex_field">Value extraction regex
     <input type="text" name="value_regex"
            value="{{ monitor.value_regex if monitor and monitor.value_regex else '' }}"
@@ -186,7 +252,7 @@
   </label>
   <fieldset class="group">
     <legend>Alerts <span class="muted">(leave blank to turn off)</span></legend>
-    <div class="form-row">
+    <div class="form-row" id="threshold_fields">
       <label>Alert above
         <input type="number" step="any" name="alert_high"
                value="{{ monitor.alert_high if monitor and monitor.alert_high is not none else '' }}"
@@ -224,7 +290,7 @@
       {% if default_retention %}Global default if blank: <strong>{{ default_retention }} days</strong>.{% endif %}
     </small>
   </label>
-  <label>Decimal places
+  <label id="decimals_field">Decimal places
     <input type="number" name="decimal_places" min="0" max="10"
            value="{{ monitor.decimal_places if monitor and monitor.decimal_places is not none else '' }}"
            placeholder="blank = full precision">
@@ -253,16 +319,30 @@
   const unitField = document.getElementById('unit_field');
   const regexField = document.getElementById('regex_field');
   const unitInput = unitField.querySelector('input');
+  const kindSel = document.getElementById('kind');
+  const show = (id, on) => { document.getElementById(id).style.display = on ? '' : 'none'; };
   function sync() {
     const t = sel.value;
+    const logCapable = {{ log_capable_types|list|tojson }}.includes(t);
+    if (t === 'qlab') kindSel.value = 'log';
+    if (!logCapable) kindSel.value = 'numeric';
+    const isLog = kindSel.value === 'log';
     fs.style.display = (t === 'modbus') ? '' : 'none';
     tf.style.display = (t === 'tempest') ? '' : 'none';
-    // A Tempest monitor's unit comes from the sensor's own list below.
-    unitField.style.display = (t === 'tempest') ? 'none' : '';
-    unitInput.required = (t !== 'tempest');
-    regexField.style.display = (t === 'tempest' || t === 'modbus') ? 'none' : '';
+    show('qlab_fields', t === 'qlab');
+    show('kind_field', logCapable && t !== 'qlab');
+    show('forward_fields', isLog);
+    show('threshold_fields', !isLog);
+    show('decimals_field', !isLog);
+    // A Tempest monitor's unit comes from the sensor's own list below; logs have none.
+    const noUnit = t === 'tempest' || isLog;
+    unitField.style.display = noUnit ? 'none' : '';
+    unitInput.required = !noUnit;
+    regexField.style.display = (t === 'tempest' || t === 'modbus' || isLog) ? 'none' : '';
+    document.querySelector('[name=qlab_host]').required = (t === 'qlab');
   }
   sel.addEventListener('change', sync);
+  kindSel.addEventListener('change', sync);
   sync();
 
   // Tempest: the "Store as" choices depend on the chosen sensor value.

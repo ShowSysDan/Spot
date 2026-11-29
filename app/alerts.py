@@ -95,9 +95,12 @@ def evaluate(now: datetime | None = None) -> list[AlertEvent]:
         judged = {m.id for m in monitors}
 
         for m in monitors:
+            # A log monitor's lines carry no value: any line counts as data.
+            has_value = (Reading.label.is_not(None) if m.kind == "log"
+                         else Reading.value.is_not(None))
             latest = s.execute(
                 select(Reading.ts, Reading.value)
-                .where(Reading.monitor_id == m.id, Reading.value.is_not(None))
+                .where(Reading.monitor_id == m.id, has_value)
                 .order_by(Reading.ts.desc()).limit(1)
             ).first()
             window = m.alert_window_seconds or 0

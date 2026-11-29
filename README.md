@@ -33,8 +33,15 @@ and lets you browse, query, graph, and export the data.
   - **Tempest** — Spot listens for a WeatherFlow Tempest weather station's
     UDP broadcasts and records the sensor values you choose, in the units
     you choose. See [Tempest weather stations](#tempest-weather-stations).
+  - **QLab** — Spot subscribes to a QLab 5 workspace's show control
+    broadcast (OSC over UDP) and records every GO, cue start/stop, panic…
+    as a log line. See [QLab and log monitors](#qlab-and-log-monitors).
   TCP/UDP ports are **auto-assigned** from the **6101–6199** range; Spot
   vibe-checks bindability before claiming one. The user can't pick a port.
+- **Log monitors** — a monitor can record text lines instead of numbers.
+  Logs get their own searchable, live view with an activity histogram (never
+  a line chart), keep a set number of days like any monitor, and can forward
+  every line to a syslog server such as FetchLog.
 - **Event markers** — push a label string (`"Show Start"`, `"Fire Alarm"`)
   with or without a numeric value. Events are stored alongside readings and
   rendered as vertical markers on the graph.
@@ -916,6 +923,65 @@ bind at start-up logs the error (category *Listeners, Modbus & Tempest*)
 and the station page shows it as *stopped*. Datagrams that aren't JSON are
 logged as warnings; messages from unlisted devices and unknown message
 types are counted as *ignored* and otherwise dropped.
+
+### QLab and log monitors
+
+**Log monitors.** On the monitor form, *Records → Log* makes an HTTP, TCP or
+UDP monitor store each message as a line of text (no number parsing, no
+unit, no above/below alerts — only *no data for N seconds*). JSON bodies with
+a `message` or `label` field store that field; anything else is stored as
+sent. A monitor that already has data can't switch between numbers and a log.
+
+A log monitor's *Log* page (where the dashboard is for numeric monitors)
+shows the newest lines first and keeps adding them live, with:
+
+- a time window (15 min – 30 days) and a search box (case-insensitive,
+  matches are highlighted);
+- for QLab, buttons per event type (GO, Start, Stop, Panic All…) with counts;
+- a bar chart of how many lines arrived per interval, so a busy show and a
+  dark night are obvious at a glance;
+- *Load older lines* for paging back, and *Export CSV* for the window.
+
+On the Monitors page a log tile shows the newest line and how many arrived in
+the last hour. Log monitors are left off the wall display.
+
+**QLab.** Add a monitor with listener type **QLab**, the QLab Mac's address
+and OSC port (53000), and tick the events to record. In QLab, turn on OSC
+access under *Workspace Settings → Network* (and give Spot the passcode if
+the workspace has one). Spot then, every 20 seconds, from one UDP socket:
+
+- sends `/udpKeepAlive true` (QLab forgets UDP clients after 61 s of silence)
+  and `/listen` (or `/listen/<event>` for each ticked event) — which also
+  re-subscribes after QLab or the workspace is reopened;
+- with a passcode, sends `/connect <passcode>` first;
+- on first contact and after QLab has been silent, sends `/eventFormat ""` so
+  the default message format is used.
+
+Each event is stored as one line, for example `GO 24 · intro music (Audio)`,
+`Stop 24 · intro music (Audio)` or `Panic All`. QLab also sends every event a
+second time as four one-argument messages; Spot skips those. *Playhead* is off
+by default because it fires on every arrow-key press. The *Workspace ID*
+field is only needed when more than one workspace is open; blank means the
+front workspace. The monitor page shows whether QLab is answering, packet
+and event counts, the last reply status (e.g. `denied` = wrong passcode) and
+the latest events. Spot receives on an ephemeral UDP port, as a reply to its
+own packets, so no inbound firewall rule is needed.
+
+**Forwarding to syslog (FetchLog).** Set the destination once on
+*Setup → Logging → Log monitor forwarding* (`host:port`, UDP or TCP,
+facility), then tick *Forward to syslog* on each log monitor. Every new line
+is sent as RFC 5424 syslog:
+
+```
+<142>1 2026-11-29T21:03:04.123456Z WDT_QLab qlab - - - GO 24 · intro music (Audio)
+```
+
+The host name is the monitor's name and the app name is set per monitor
+(default `qlab` for QLab monitors, `spot-log` otherwise). Spot keeps its own
+copy for the monitor's retention (e.g. 30 days) while the syslog server keeps
+the long-term record. Forwarding never slows ingest: lines wait in a bounded
+queue and are dropped (and counted on the Logging page) if the server can't
+keep up.
 
 ### Reports
 

@@ -1,0 +1,307 @@
+{% extends "base.html" %}
+{% block title %}{{ monitor.name }} — Log — Spot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ monitor.name }} <span class="muted">log</span></h1>
+  <div class="page-tools">
+    <a class="button" href="{{ url_for('web.monitor_detail', mid=monitor.id) }}">Details</a>
+    <a class="button" id="btn-csv" href="#" title="This window, with the current search and event-type filter">Export CSV</a>
+  </div>
+</div>
+
+<div class="toolbar">
+  <div class="chips" id="windows" role="group" aria-label="Time window">
+    <button type="button" data-sec="900">15m</button>
+    <button type="button" data-sec="3600">1h</button>
+    <button type="button" data-sec="10800">3h</button>
+    <button type="button" data-sec="21600">6h</button>
+    <button type="button" data-sec="43200">12h</button>
+    <button type="button" data-sec="86400">24h</button>
+    <button type="button" data-sec="259200">3d</button>
+    <button type="button" data-sec="604800">7d</button>
+    <button type="button" data-sec="2592000">30d</button>
+  </div>
+  <input type="search" id="q" class="log-search" placeholder="Search lines…" aria-label="Search lines" maxlength="200">
+  <button type="button" id="btn-pause" class="button">Pause</button>
+  <span id="live-status" class="live-pill" title="New lines appear every few seconds while this tab is visible"><span class="dot"></span> live</span>
+</div>
+
+<div class="chips log-types" id="types" role="group" aria-label="Event type" hidden></div>
+
+<div id="alert-banners"></div>
+<div class="chart-wrap log-hist"><canvas id="hist"></canvas></div>
+<p class="muted" id="summary">Loading…</p>
+
+<table class="grid log-table">
+  <thead><tr><th>Time</th><th>Line</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="2" class="muted">Loading…</td></tr></tbody>
+</table>
+<div class="row"><button type="button" class="button" id="btn-older" hidden>Load older lines</button></div>
+
+<script>
+(function () {
+  const monitorId = {{ monitor.id }};
+  const color = {{ monitor.display_color | tojson }};
+  const storeKey = `spot.log.${monitorId}`;
+  const PAGE = 200;
+  const NEW_MAX = 500;       // new lines fetched per live poll
+  // Rows kept on the page while following live: the oldest are trimmed past
+  // this, so a page left open all season doesn't grow without end. After
+  // "Load older" the reader is paging back, so up to HARD_MAX are kept.
+  const MAX_ROWS = 2000;
+  const HARD_MAX = 10000;
+  // Totals, histogram and type counts scan the whole window; live polls only
+  // ask for them this often (new lines are added to them in between).
+  const AGG_EVERY_MS = 30000;
+
+  const urlArgs = new URLSearchParams(location.search);
+  const winBtns = document.querySelectorAll('#windows [data-sec]');
+  let windowSec = Number(urlArgs.get('window')) || Number(Spot.store.get(`${storeKey}.window`, 86400));
+  if (![...winBtns].some(b => Number(b.dataset.sec) === windowSec)) windowSec = 86400;
+  const qInput = document.getElementById('q');
+  qInput.value = urlArgs.get('q') || '';
+  let typeKey = urlArgs.get('type') || '';
+
+  const tbody = document.getElementById('rows');
+  let rows = [];            // newest first: {id, ts, label}
+  let hasMore = false;      // older lines exist beyond the last row
+  let pagedBack = false;
+  let gen = 0;              // bumps on every reset; stale responses are dropped
+  let aggAt = 0;
+  let total = 0, bucketMs = 0;
+  let histData = [];
+
+  const hist = new Chart(document.getElementById('hist'), {
+    type: 'bar',
+    data: { datasets: [{ data: [], backgroundColor: Spot.alpha(color, 0.55), borderWidth: 0,
+                         barPercentage: 1, categoryPercentage: 1 }] },
+    options: {
+      animation: false, parsing: false, maintainAspectRatio: false,
+      scales: { x: { type: 'time', grid: { display: false } },
+                y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'lines' } } },
+      plugins: { legend: { display: false },
+                 tooltip: { callbacks: { label: i => `${Spot.fmtInt(i.parsed.y)} lines` } } },
+    },
+  });
+
+  function params(extra) {
+    const p = new URLSearchParams({ seconds: windowSec, limit: PAGE });
+    const q = qInput.value.trim();
+    if (q) p.set('q', q);
+    if (typeKey) p.set('type', typeKey);
+    for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
+    return p;
+  }
+
+  // Highlight on the raw text, escaping each piece (never regex over HTML).
+  function highlight(text) {
+    const q = qInput.value.trim();
+    if (!q) return Spot.escapeHtml(text);
+    const lower = text.toLowerCase(), needle = q.toLowerCase();
+    let out = '', at = 0, i;
+    while ((i = lower.indexOf(needle, at)) !== -1) {
+      out += Spot.escapeHtml(text.slice(at, i)) + `<mark>${Spot.escapeHtml(text.slice(i, i + q.length))}</mark>`;
+      at = i + q.length;
+    }
+    return out + Spot.escapeHtml(text.slice(at));
+  }
+  const rowHtml = (r, isNew) =>
+    `<tr${isNew ? ' class="is-new"' : ''}><td class="ts"><time>${Spot.fmtDateTime(r.ts)}</time></td>` +
+    `<td class="line">${highlight(r.label)}</td></tr>`;
+
+  function renderAll() {
+    tbody.innerHTML = rows.length ? rows.map(r => rowHtml(r, false)).join('')
+      : '<tr><td colspan="2" class="muted">No lines in this window.</td></tr>';
+    document.getElementById('btn-older').hidden = !hasMore;
+  }
+
+  // Only touch the DOM for what changed: new rows on top, trimmed ones below.
+  function prependRows(fresh) {
+    if (!rows.length || !tbody.querySelector('time')) { rows = fresh.concat(rows); return renderAll(); }
+    rows = fresh.concat(rows);
+    tbody.insertAdjacentHTML('afterbegin', fresh.map(r => rowHtml(r, true)).join(''));
+  }
+
+  function trim(startMs) {
+    let drop = 0;
+    while (rows.length - drop > 0 && new Date(rows[rows.length - 1 - drop].ts).valueOf() < startMs) drop++;
+    const cap = pagedBack ? HARD_MAX : MAX_ROWS;
+    if (rows.length - drop > cap) { drop = rows.length - cap; hasMore = true; }
+    if (!drop) return;
+    rows.length -= drop;
+    for (let k = 0; k < drop && tbody.lastElementChild; k++) tbody.lastElementChild.remove();
+    if (!rows.length) renderAll();
+    document.getElementById('btn-older').hidden = !hasMore;
+  }
+
+  function renderTypes(types) {
+    const box = document.getElementById('types');
+    if (!types) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `<button type="button" data-type="" class="${typeKey ? '' : 'active'}">All</button>` +
+      types.map(t => `<button type="button" data-type="${Spot.escapeHtml(t.key)}" class="${t.key === typeKey ? 'active' : ''}">` +
+        `${Spot.escapeHtml(t.label)}<span class="count">${Spot.fmtInt(t.count)}</span></button>`).join('');
+  }
+
+  function renderAlerts(alerts) {
+    document.getElementById('alert-banners').innerHTML = (alerts || []).map(a =>
+      `<div class="alert-banner ${a.acknowledged ? 'is-acked' : ''}"><strong>${Spot.escapeHtml(a.kind.toUpperCase())}</strong>
+       ${Spot.escapeHtml(a.message)} <span class="muted">since ${Spot.fmtDateTime(a.started_at)}</span></div>`).join('');
+  }
+
+  function drawHist(startMs, endMs) {
+    // Bars sit mid-bucket, but the current bucket's middle can still be in
+    // the future: keep every bar inside the axis or Chart.js ignores it when
+    // sizing the y scale.
+    hist.data.datasets[0].data = histData.map(([t, n]) =>
+      ({ x: Math.min(Math.max(t + bucketMs / 2, startMs), endMs), y: n }));
+    hist.options.scales.x.min = startMs;
+    hist.options.scales.x.max = endMs;
+    hist.update('none');
+  }
+
+  function addToHist(entries) {
+    if (!bucketMs) return;
+    for (const e of entries) {
+      const b = Math.floor(new Date(e.ts).valueOf() / bucketMs) * bucketMs;
+      const last = histData[histData.length - 1];
+      if (last && last[0] === b) last[1]++;
+      else if (!last || last[0] < b) histData.push([b, 1]);
+    }
+  }
+
+  function summary() {
+    document.getElementById('summary').textContent =
+      `${Spot.fmtInt(total)} line${total === 1 ? '' : 's'} in the last ${Spot.fmtDuration(windowSec)}` +
+      (qInput.value.trim() || typeKey ? ' matching' : '') +
+      ` · showing ${Spot.fmtInt(rows.length)}` + (bucketMs ? ` · bars are ${Spot.fmtDuration(bucketMs / 1000)}` : '');
+  }
+
+  const pill = document.getElementById('live-status');
+  async function getJson(url) {
+    let r;
+    try { r = await fetch(url); } catch (e) { pill.classList.add('down'); return null; }
+    if (!r.ok) { pill.classList.add('down'); return null; }
+    pill.classList.remove('down');
+    return r.json();
+  }
+
+  async function tick() {
+    const myGen = gen;
+    const full = !rows.length || Date.now() - aggAt >= AGG_EVERY_MS;
+    const newest = rows[0];
+    let j;
+    if (newest) {
+      // Only what arrived since the newest row shown (cheap), plus the
+      // aggregates now and then.
+      j = await getJson(`/data/monitor/${monitorId}/log?` + params({
+        after_ts: newest.ts, after_id: newest.id, limit: NEW_MAX, aggregates: full ? '1' : '0' }));
+      if (!j || myGen !== gen) return;
+      if (j.has_more) { gen++; rows = []; return tick(); }  // too many to merge: start over
+      const fresh = j.entries.slice().reverse();
+      if (fresh.length) prependRows(fresh);
+      if (!full) { total += fresh.length; addToHist(fresh); }
+    } else {
+      j = await getJson(`/data/monitor/${monitorId}/log?` + params());
+      if (!j || myGen !== gen) return;
+      rows = j.entries.slice();
+      hasMore = j.has_more;
+      renderAll();
+    }
+    const startMs = new Date(j.start).valueOf(), endMs = new Date(j.end).valueOf();
+    if (j.histogram) {
+      aggAt = Date.now();
+      total = j.total;
+      bucketMs = j.bucket_seconds * 1000;
+      histData = j.histogram.map(([t, n]) => [t, n]);
+      renderTypes(j.types);
+    }
+    while (histData.length && histData[0][0] + bucketMs < startMs) histData.shift();
+    drawHist(startMs, endMs);
+    trim(startMs);
+    summary();
+    fetchAlerts();
+  }
+
+  let alertsAt = 0;
+  async function fetchAlerts() {
+    if (Date.now() - alertsAt < 15000) return;
+    alertsAt = Date.now();
+    const j = await getJson(`/data/latest?ids=${monitorId}`);
+    if (j) renderAlerts((j.monitors[0] || {}).alerts);
+  }
+
+  async function loadOlder() {
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    const myGen = gen;
+    const btn = document.getElementById('btn-older');
+    btn.disabled = true;
+    try {
+      const j = await getJson(`/data/monitor/${monitorId}/log?` +
+        params({ before_ts: last.ts, before_id: last.id, aggregates: '0' }));
+      if (!j || myGen !== gen) return;
+      pagedBack = true;
+      const ids = new Set(rows.map(r => r.id));
+      const older = j.entries.filter(e => !ids.has(e.id));
+      rows = rows.concat(older);
+      tbody.insertAdjacentHTML('beforeend', older.map(r => rowHtml(r, false)).join(''));
+      hasMore = j.has_more;
+      if (rows.length > HARD_MAX) trim(0);
+      document.getElementById('btn-older').hidden = !hasMore;
+      summary();
+    } finally { btn.disabled = false; }
+  }
+
+  function reset() {
+    gen++;
+    rows = []; hasMore = false; pagedBack = false; aggAt = 0;
+    const url = new URL(location.href);
+    url.searchParams.set('window', windowSec);
+    qInput.value.trim() ? url.searchParams.set('q', qInput.value.trim()) : url.searchParams.delete('q');
+    typeKey ? url.searchParams.set('type', typeKey) : url.searchParams.delete('type');
+    history.replaceState(null, '', url);
+    poll.setInterval(refreshMs());
+    poll.now();
+  }
+
+  const refreshMs = () => windowSec <= 86400 ? 3000 : 15000;
+  const poll = Spot.poller(() => tick(), refreshMs());
+
+  function setWindow(sec) {
+    windowSec = sec;
+    Spot.store.set(`${storeKey}.window`, String(sec));
+    winBtns.forEach(b => b.classList.toggle('active', Number(b.dataset.sec) === sec));
+    reset();
+  }
+  document.getElementById('windows').addEventListener('click', e => {
+    const b = e.target.closest('[data-sec]');
+    if (b) setWindow(Number(b.dataset.sec));
+  });
+  document.getElementById('types').addEventListener('click', e => {
+    const b = e.target.closest('[data-type]');
+    if (!b) return;
+    typeKey = b.dataset.type;
+    reset();
+  });
+  let qTimer = null;
+  qInput.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(reset, 300); });
+  document.getElementById('btn-older').addEventListener('click', loadOlder);
+  const pauseBtn = document.getElementById('btn-pause');
+  pauseBtn.addEventListener('click', () => {
+    if (poll.paused) { poll.resume(); pauseBtn.textContent = 'Pause'; pauseBtn.classList.remove('active'); }
+    else { poll.pause(); pauseBtn.textContent = 'Resume'; pauseBtn.classList.add('active'); }
+  });
+  // Export the window with the same search / event-type filter as the page.
+  document.getElementById('btn-csv').addEventListener('click', e => {
+    e.preventDefault();
+    const end = new Date(), start = new Date(end - windowSec * 1000);
+    const p = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+    if (qInput.value.trim()) p.set('q', qInput.value.trim());
+    if (typeKey) p.set('type', typeKey);
+    Spot.download(`/data/monitor/${monitorId}/export.csv?${p}`, e.currentTarget, 'CSV');
+  });
+  setWindow(windowSec);
+})();
+</script>
+{% endblock %}

@@ -22,7 +22,8 @@ from ..queries import (
 )
 from ..exports import iter_csv, render_overlay_pdf, render_pdf
 from ..models import Monitor, Reading
-from ..util import get_monitor_or_404, iso_local, monitor_color, safe_filename, to_local
+from .. import qlab
+from ..util import get_monitor_or_404, iso_local, monitor_color, parse_iso_ts, safe_filename, to_local
 from .params import detect_arg, int_arg, max_points_arg, parse_ids, parse_range
 
 bp = Blueprint("data", __name__)
@@ -125,6 +126,125 @@ def summary(mid: int):
 
 
 # ---------------------------------------------------------------------------
+# Log monitors
+# ---------------------------------------------------------------------------
+
+LOG_PAGE_MAX = 500
+LOG_QUERY_MAX = 200
+# Histogram bucket widths (seconds); the smallest giving <= LOG_BUCKETS bars wins.
+_LOG_BUCKET_STEPS = (1, 5, 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200,
+                     10800, 21600, 43200, 86400)
+LOG_BUCKETS = 120
+
+
+def _log_type_clause(key: str):
+    """SQL condition for one QLab event type, by its label at the line start."""
+    ev = qlab.EVENT_MAP.get(key)
+    if ev is None:
+        return None
+    if not ev.has_args:
+        return Reading.label == ev.label
+    no_arg = [e.label for e in qlab.EVENTS if not e.has_args]
+    return Reading.label.startswith(ev.label + " ", autoescape=True) & Reading.label.notin_(no_arg)
+
+
+@bp.route("/monitor/<int:mid>/log")
+def log_entries(mid: int):
+    """A log monitor's lines, newest first.
+
+    Range: ?seconds=N ending now (default 1 day), or ?start=&end=.
+    ?q=text (case-insensitive substring), ?type=<qlab event key>,
+    ?limit=N (≤500), ?before_ts=&before_id= for the next (older) page, or
+    ?after_ts=&after_id= for only the lines newer than those (live polling;
+    returned oldest-first, `has_more` = there were more than `limit`).
+    Unless ?aggregates=0, also returns how many lines match, per-type counts
+    (QLab) and an activity histogram over the range — those scan the whole
+    window, so live polls ask for them only now and then.
+    """
+    if request.args.get("start") or request.args.get("end") or request.args.get("minutes"):
+        start, end = parse_range()
+    else:
+        seconds = int_arg("seconds", 86400, 1, MAX_RANGE_SECONDS)
+        end = datetime.now(timezone.utc)
+        start = end - timedelta(seconds=seconds)
+    limit = int_arg("limit", 200, 1, LOG_PAGE_MAX)
+    q = (request.args.get("q") or "").strip()[:LOG_QUERY_MAX]
+    type_key = request.args.get("type") or ""
+    before_id = request.args.get("before_id", "")
+    before_ts = request.args.get("before_ts", "")
+    after_id = request.args.get("after_id", "")
+    after_ts = request.args.get("after_ts", "")
+    aggregates = request.args.get("aggregates") != "0"
+
+    base, where = _log_where(mid, start, end, q, type_key)
+    page_where = where
+    newer = False
+    if before_id.isdigit() and before_ts:
+        bts = _cursor_ts(before_ts)
+        page_where = where & ((Reading.ts < bts) | ((Reading.ts == bts) & (Reading.id < int(before_id))))
+    elif after_id.isdigit() and after_ts:
+        ats = _cursor_ts(after_ts)
+        page_where = where & ((Reading.ts > ats) | ((Reading.ts == ats) & (Reading.id > int(after_id))))
+        newer = True
+
+    span = max(1.0, (end - start).total_seconds())
+    bucket = next((b for b in _LOG_BUCKET_STEPS if span / b <= LOG_BUCKETS), _LOG_BUCKET_STEPS[-1])
+    bx = bucket_expr(bucket).label("b")
+    with session_scope() as s:
+        m = get_monitor_or_404(s, mid)
+        is_qlab = m.listener_type == "qlab"
+        order = ((Reading.ts.asc(), Reading.id.asc()) if newer
+                 else (Reading.ts.desc(), Reading.id.desc()))
+        rows = s.execute(
+            select(Reading.id, Reading.ts, Reading.label).where(page_where)
+            .order_by(*order).limit(limit + 1)
+        ).all()
+        total = hist = types = None
+        if aggregates:
+            total = s.execute(select(func.count()).where(where)).scalar_one()
+            hist = s.execute(select(bx, func.count()).where(where).group_by(bx).order_by(bx)).all()
+        if aggregates and is_qlab:
+            text_where = base & Reading.label.icontains(q, autoescape=True) if q else base
+            cols = [func.count().filter(_log_type_clause(e.key)) for e in qlab.EVENTS]
+            counts = s.execute(select(*cols).where(text_where)).one()
+            types = [{"key": e.key, "label": e.label, "count": int(n)}
+                     for e, n in zip(qlab.EVENTS, counts) if n or e.default]
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return jsonify({
+        "now": datetime.now(timezone.utc).isoformat(),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "total": total,
+        "entries": [{"id": r.id, "ts": r.ts.isoformat(), "label": r.label} for r in rows],
+        "has_more": more,
+        "bucket_seconds": bucket,
+        "histogram": ([[int(float(b) * 1000), int(n)] for b, n in hist]
+                      if hist is not None else None),
+        "types": types,
+    })
+
+
+def _cursor_ts(raw: str) -> datetime:
+    try:
+        return parse_iso_ts(raw)
+    except ValueError:
+        abort(400, description="bad cursor timestamp")
+
+
+def _log_where(mid: int, start: datetime, end: datetime, q: str, type_key: str):
+    """(all lines in range, lines matching the search / type filter)."""
+    base = range_clause(mid, start, end) & Reading.label.is_not(None)
+    where = base
+    if q:
+        where = where & Reading.label.icontains(q, autoescape=True)
+    type_clause = _log_type_clause(type_key) if type_key else None
+    if type_clause is not None:
+        where = where & type_clause
+    return base, where
+
+
+# ---------------------------------------------------------------------------
 # All-monitor live readout (home page tiles)
 # ---------------------------------------------------------------------------
 
@@ -151,7 +271,9 @@ def latest_all():
         .correlate(Monitor)
         .lateral("last")
     )
-    q = select(Monitor.id, last.c.ts, last.c.value, last.c.label).outerjoin(last, true())
+    # Log monitors have no values: looking for one would walk their whole history.
+    q = (select(Monitor.id, last.c.ts, last.c.value, last.c.label).outerjoin(last, true())
+         .where(Monitor.kind != "log"))
     b = bucket_expr(bucket).label("b")
     spark_q = (
         select(Reading.monitor_id, b, func.avg(Reading.value))
@@ -165,7 +287,35 @@ def latest_all():
 
     with session_scope() as s:
         latest_rows = s.execute(q).all()
-        spark_rows = s.execute(spark_q).all()
+        # Name the monitors so the (monitor_id, ts) index is used instead of a
+        # scan of every reading in the hour (log lines included).
+        numeric_ids = [r[0] for r in latest_rows]
+        spark_rows = (s.execute(spark_q.where(Reading.monitor_id.in_(numeric_ids))).all()
+                      if numeric_ids else [])
+        log_q = select(Monitor.id).where(Monitor.kind == "log")
+        if ids is not None:
+            log_q = log_q.where(Monitor.id.in_(ids))
+        log_ids = [r[0] for r in s.execute(log_q).all()]
+        log_latest: dict[int, tuple] = {}
+        log_spark: dict[int, list] = {}
+        if log_ids:
+            # Logs: the newest line and lines-per-bucket instead of a value.
+            last_line = (
+                select(Reading.ts, Reading.label)
+                .where(Reading.monitor_id == Monitor.id, Reading.label.is_not(None))
+                .order_by(Reading.ts.desc()).limit(1)
+                .correlate(Monitor).lateral("last_line")
+            )
+            for mid, ts, label in s.execute(
+                    select(Monitor.id, last_line.c.ts, last_line.c.label)
+                    .outerjoin(last_line, true()).where(Monitor.id.in_(log_ids))).all():
+                log_latest[mid] = (ts, label)
+            for mid, bstart, n in s.execute(
+                    select(Reading.monitor_id, b, func.count())
+                    .where(Reading.ts >= spark_start, Reading.monitor_id.in_(log_ids))
+                    .group_by(Reading.monitor_id, b).order_by(Reading.monitor_id, b)).all():
+                log_spark.setdefault(mid, []).append(
+                    [int((float(bstart) + bucket / 2) * 1000), int(n)])
     alerts = active_alerts_by_monitor()
 
     sparks: dict[int, list] = {}
@@ -182,7 +332,17 @@ def latest_all():
              "label": r[3],
              "spark": sparks.get(r[0], []),
              "alerts": alerts.get(r[0], [])}
-            for r in latest_rows
+            for r in latest_rows if r[0] not in log_latest
+        ] + [
+            {"id": mid,
+             "kind": "log",
+             "ts": ts.isoformat() if ts else None,
+             "value": None,
+             "label": (label or "")[:300] if label else None,
+             "count": sum(n for _, n in log_spark.get(mid, [])),
+             "spark": log_spark.get(mid, []),
+             "alerts": alerts.get(mid, [])}
+            for mid, (ts, label) in log_latest.items()
         ],
     })
 
@@ -212,10 +372,17 @@ def export_csv(mid: int):
     start, end = parse_range()
     with session_scope() as s:
         name = get_monitor_or_404(s, mid).name
+    q = (request.args.get("q") or "").strip()[:LOG_QUERY_MAX]
+    type_key = request.args.get("type") or ""
+    if q or type_key:  # a log page's search / event-type filter
+        _, where = _log_where(mid, start, end, q, type_key)
+    else:
+        where = range_clause(mid, start, end)
     stmt = (select(Reading.ts, Reading.value, Reading.label)
-            .where(range_clause(mid, start, end))
+            .where(where)
             .order_by(Reading.ts.asc()))
-    log.info("export csv monitor=%s range=%s..%s", name, iso_local(start), iso_local(end))
+    log.info("export csv monitor=%s range=%s..%s q=%r type=%s", name, iso_local(start),
+             iso_local(end), q, type_key or "-")
     return _stream_csv(stmt, False, _filename(name, start, end, "csv"))
 
 

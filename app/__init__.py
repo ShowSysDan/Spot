@@ -17,6 +17,8 @@ from .janitor import JanitorThread
 from .logging_config import configure_logging, load_stored_settings
 from .listeners import ListenerManager
 from .modbus import ModbusManager
+from .qlab import QLabManager
+from . import logforward
 from .tempest import TempestManager
 from .util import format_local, parse_iso_ts, set_display_timezone
 from .version import __version__
@@ -85,10 +87,12 @@ def create_app(config: Config | None = None) -> Flask:
     manager = ListenerManager(cfg)
     modbus = ModbusManager(cfg)
     tempest = TempestManager(cfg)
+    qlab = QLabManager(cfg)
     janitor = JanitorThread(cfg.janitor_interval_seconds, cfg.default_retention_days)
     app.config["SPOT_LISTENERS"] = manager
     app.config["SPOT_MODBUS"] = modbus
     app.config["SPOT_TEMPEST"] = tempest
+    app.config["SPOT_QLAB"] = qlab
     app.config["SPOT_JANITOR"] = janitor
     alerts = AlertEngine(cfg)
     show_reporter = ShowReporter(cfg)
@@ -170,6 +174,8 @@ def create_app(config: Config | None = None) -> Flask:
     manager.start_enabled()
     modbus.start_enabled()
     tempest.start_enabled()
+    forwarder = logforward.start()
+    qlab.start_enabled()
     janitor.start()
     alerts.start()
     show_reporter.start()
@@ -182,10 +188,12 @@ def create_app(config: Config | None = None) -> Flask:
         show_reporter.stop()
         modbus.shutdown()
         tempest.shutdown()
+        qlab.shutdown()
         manager.shutdown()
+        forwarder.stop()
         # Let an in-progress pass (an alert, a report callback) finish before the
         # database engine goes away.
-        for t in (janitor, alerts, show_reporter):
+        for t in (janitor, alerts, show_reporter, forwarder):
             if t.is_alive():
                 t.join(timeout=5.0)
         dispose_engine()

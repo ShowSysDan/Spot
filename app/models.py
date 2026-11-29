@@ -112,6 +112,24 @@ class Monitor(Base):
 
     decimal_places: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # "numeric" (a value to chart) or "log" (text lines: every message is
+    # stored as a label-only reading and shown as a log, never as a line).
+    kind: Mapped[str] = mapped_column(String(8), nullable=False, default="numeric")
+
+    # QLab binding (listener_type "qlab"): Spot asks this QLab for its show
+    # control broadcast (OSC /listen over UDP) and records each event.
+    qlab_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    qlab_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    qlab_passcode: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    qlab_workspace: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Comma-separated event keys (see qlab.EVENTS); None = the defaults.
+    qlab_events: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Log monitors only: also send each new line to the log forwarding
+    # destination (Setup → Logging), as syslog with this app name.
+    syslog_forward: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    syslog_app_name: Mapped[str | None] = mapped_column(String(48), nullable=True)
+
     # Free-text grouping label (e.g. "Walt Disney Theater"); only used to
     # group tiles in the UI. External systems address monitors by id.
     location: Mapped[str | None] = mapped_column(String(120), nullable=True)

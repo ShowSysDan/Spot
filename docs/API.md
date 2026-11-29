@@ -249,7 +249,8 @@ Every monitor, sorted by name.
 | `location` | Free-text label set in Spot's UI, for humans. Not a 321Theater venue id; don't rely on it for mapping. |
 | `category` | Free-text kind of sensor set in Spot's UI (e.g. `Audio`, `Weather`, `Room Temps`), or `null`. For humans, like `location`. |
 | `enabled` | Disabled monitors keep their history but receive no new data. |
-| `latest` | Newest reading with a value, however old; `null` if none ever. |
+| `kind` | `numeric` (readings with values) or `log` (text lines, e.g. a QLab show-control log). |
+| `latest` | Newest reading with a value, however old; `null` if none ever. For a `log` monitor it is the newest line instead: `{"ts": …, "line": "GO 24 · intro music (Audio)"}`. |
 
 ### `GET /stats`
 
