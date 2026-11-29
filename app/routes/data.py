@@ -154,9 +154,12 @@ def log_entries(mid: int):
 
     Range: ?seconds=N ending now (default 1 day), or ?start=&end=.
     ?q=text (case-insensitive substring), ?type=<qlab event key>,
-    ?limit=N (≤500), ?before_ts=&before_id= for the next (older) page.
-    Also returns how many lines match, per-type counts (QLab) and an
-    activity histogram over the range.
+    ?limit=N (≤500), ?before_ts=&before_id= for the next (older) page, or
+    ?after_ts=&after_id= for only the lines newer than those (live polling;
+    returned oldest-first, `has_more` = there were more than `limit`).
+    Unless ?aggregates=0, also returns how many lines match, per-type counts
+    (QLab) and an activity histogram over the range — those scan the whole
+    window, so live polls ask for them only now and then.
     """
     if request.args.get("start") or request.args.get("end") or request.args.get("minutes"):
         start, end = parse_range()
@@ -169,21 +172,20 @@ def log_entries(mid: int):
     type_key = request.args.get("type") or ""
     before_id = request.args.get("before_id", "")
     before_ts = request.args.get("before_ts", "")
+    after_id = request.args.get("after_id", "")
+    after_ts = request.args.get("after_ts", "")
+    aggregates = request.args.get("aggregates") != "0"
 
-    base = range_clause(mid, start, end) & Reading.label.is_not(None)
-    where = base
-    if q:
-        where = where & Reading.label.icontains(q, autoescape=True)
-    type_clause = _log_type_clause(type_key) if type_key else None
-    if type_clause is not None:
-        where = where & type_clause
+    base, where = _log_where(mid, start, end, q, type_key)
     page_where = where
+    newer = False
     if before_id.isdigit() and before_ts:
-        try:
-            bts = parse_iso_ts(before_ts)
-        except ValueError:
-            abort(400, description="bad before_ts")
+        bts = _cursor_ts(before_ts)
         page_where = where & ((Reading.ts < bts) | ((Reading.ts == bts) & (Reading.id < int(before_id))))
+    elif after_id.isdigit() and after_ts:
+        ats = _cursor_ts(after_ts)
+        page_where = where & ((Reading.ts > ats) | ((Reading.ts == ats) & (Reading.id > int(after_id))))
+        newer = True
 
     span = max(1.0, (end - start).total_seconds())
     bucket = next((b for b in _LOG_BUCKET_STEPS if span / b <= LOG_BUCKETS), _LOG_BUCKET_STEPS[-1])
@@ -191,14 +193,17 @@ def log_entries(mid: int):
     with session_scope() as s:
         m = get_monitor_or_404(s, mid)
         is_qlab = m.listener_type == "qlab"
+        order = ((Reading.ts.asc(), Reading.id.asc()) if newer
+                 else (Reading.ts.desc(), Reading.id.desc()))
         rows = s.execute(
             select(Reading.id, Reading.ts, Reading.label).where(page_where)
-            .order_by(Reading.ts.desc(), Reading.id.desc()).limit(limit + 1)
+            .order_by(*order).limit(limit + 1)
         ).all()
-        total = s.execute(select(func.count()).where(where)).scalar_one()
-        hist = s.execute(select(bx, func.count()).where(where).group_by(bx).order_by(bx)).all()
-        types = None
-        if is_qlab:
+        total = hist = types = None
+        if aggregates:
+            total = s.execute(select(func.count()).where(where)).scalar_one()
+            hist = s.execute(select(bx, func.count()).where(where).group_by(bx).order_by(bx)).all()
+        if aggregates and is_qlab:
             text_where = base & Reading.label.icontains(q, autoescape=True) if q else base
             cols = [func.count().filter(_log_type_clause(e.key)) for e in qlab.EVENTS]
             counts = s.execute(select(*cols).where(text_where)).one()
@@ -214,9 +219,29 @@ def log_entries(mid: int):
         "entries": [{"id": r.id, "ts": r.ts.isoformat(), "label": r.label} for r in rows],
         "has_more": more,
         "bucket_seconds": bucket,
-        "histogram": [[int(float(b) * 1000), int(n)] for b, n in hist],
+        "histogram": ([[int(float(b) * 1000), int(n)] for b, n in hist]
+                      if hist is not None else None),
         "types": types,
     })
+
+
+def _cursor_ts(raw: str) -> datetime:
+    try:
+        return parse_iso_ts(raw)
+    except ValueError:
+        abort(400, description="bad cursor timestamp")
+
+
+def _log_where(mid: int, start: datetime, end: datetime, q: str, type_key: str):
+    """(all lines in range, lines matching the search / type filter)."""
+    base = range_clause(mid, start, end) & Reading.label.is_not(None)
+    where = base
+    if q:
+        where = where & Reading.label.icontains(q, autoescape=True)
+    type_clause = _log_type_clause(type_key) if type_key else None
+    if type_clause is not None:
+        where = where & type_clause
+    return base, where
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +287,11 @@ def latest_all():
 
     with session_scope() as s:
         latest_rows = s.execute(q).all()
-        spark_rows = s.execute(spark_q).all()
+        # Name the monitors so the (monitor_id, ts) index is used instead of a
+        # scan of every reading in the hour (log lines included).
+        numeric_ids = [r[0] for r in latest_rows]
+        spark_rows = (s.execute(spark_q.where(Reading.monitor_id.in_(numeric_ids))).all()
+                      if numeric_ids else [])
         log_q = select(Monitor.id).where(Monitor.kind == "log")
         if ids is not None:
             log_q = log_q.where(Monitor.id.in_(ids))
@@ -343,10 +372,17 @@ def export_csv(mid: int):
     start, end = parse_range()
     with session_scope() as s:
         name = get_monitor_or_404(s, mid).name
+    q = (request.args.get("q") or "").strip()[:LOG_QUERY_MAX]
+    type_key = request.args.get("type") or ""
+    if q or type_key:  # a log page's search / event-type filter
+        _, where = _log_where(mid, start, end, q, type_key)
+    else:
+        where = range_clause(mid, start, end)
     stmt = (select(Reading.ts, Reading.value, Reading.label)
-            .where(range_clause(mid, start, end))
+            .where(where)
             .order_by(Reading.ts.asc()))
-    log.info("export csv monitor=%s range=%s..%s", name, iso_local(start), iso_local(end))
+    log.info("export csv monitor=%s range=%s..%s q=%r type=%s", name, iso_local(start),
+             iso_local(end), q, type_key or "-")
     return _stream_csv(stmt, False, _filename(name, start, end, "csv"))
 
 

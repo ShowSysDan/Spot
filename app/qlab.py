@@ -39,8 +39,10 @@ ANSWER_GRACE_SECONDS = 2 * KEEPALIVE_SECONDS + 5
 MAX_DATAGRAM = 65535
 RECENT_EVENTS = 25
 MAX_FIELD_CHARS = 200
-# Resolve the QLab host again this often (DHCP, a renamed Mac).
+# Resolve the QLab host again this often (DHCP, a renamed Mac); after a
+# failed lookup, try again this soon (the last good address stays in use).
 RESOLVE_SECONDS = 300
+RESOLVE_RETRY_SECONDS = 15
 
 
 @dataclass(frozen=True)
@@ -141,7 +143,7 @@ class QLabClient(threading.Thread):
         self._lock = threading.Lock()
         self._addrs: set[str] = set()
         self._target: tuple | None = None
-        self._resolved_at = 0.0
+        self._next_resolve = 0.0
         # In-memory picture for the monitor page (bounded).
         self.started_at = datetime.now(timezone.utc)
         self.packets = 0
@@ -150,6 +152,7 @@ class QLabClient(threading.Thread):
         self.last_packet_at: datetime | None = None
         self.last_event_at: datetime | None = None
         self.last_reply: dict[str, Any] | None = None
+        self.connect_reply: dict[str, Any] | None = None
         self.last_error: str | None = None
         self.by_event: dict[str, int] = {}
         self.recent: collections.deque = collections.deque(maxlen=RECENT_EVENTS)
@@ -170,6 +173,7 @@ class QLabClient(threading.Thread):
                 "last_packet_at": self.last_packet_at,
                 "last_event_at": self.last_event_at,
                 "last_reply": dict(self.last_reply) if self.last_reply else None,
+                "connect_reply": dict(self.connect_reply) if self.connect_reply else None,
                 "last_error": self.last_error,
                 "by_event": dict(self.by_event),
                 "recent": list(self.recent),
@@ -187,15 +191,23 @@ class QLabClient(threading.Thread):
     # -- network --------------------------------------------------------------
 
     def _resolve(self) -> bool:
+        """Look the host up; True if the target address changed (or first set).
+
+        Rate-limited whatever the outcome: a failing or slow resolver must not
+        run before every datagram. A failed lookup keeps the last good address.
+        """
+        self._next_resolve = time.monotonic() + RESOLVE_RETRY_SECONDS
         try:
             infos = socket.getaddrinfo(self.host, self.port, socket.AF_INET, socket.SOCK_DGRAM)
-        except OSError as e:
+        except (OSError, UnicodeError) as e:
             self._note_error(f"cannot resolve {self.host}: {e}")
             return False
+        self._next_resolve = time.monotonic() + RESOLVE_SECONDS
+        old = self._target
         self._target = infos[0][4]
         self._addrs = {i[4][0] for i in infos}
-        self._resolved_at = time.monotonic()
-        return True
+        self._clear_error("cannot resolve")
+        return self._target != old
 
     def _send(self, address: str, *args: Any) -> None:
         if self._sock is None or self._target is None:
@@ -223,6 +235,12 @@ class QLabClient(threading.Thread):
         if changed:
             log.warning("qlab monitor=%s %s", self.monitor_name, msg)
 
+    def _clear_error(self, prefix: str | None = None) -> None:
+        """Forget a problem that has gone away (all, or those starting `prefix`)."""
+        with self._lock:
+            if self.last_error and (prefix is None or self.last_error.startswith(prefix)):
+                self.last_error = None
+
     def run(self) -> None:
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -240,9 +258,9 @@ class QLabClient(threading.Thread):
         try:
             while not self._stop_event.is_set():
                 now = time.monotonic()
-                if self._target is None or now - self._resolved_at > RESOLVE_SECONDS:
-                    self._resolve()
-                if now >= next_keepalive:
+                if now >= self._next_resolve and self._resolve():
+                    next_keepalive = now  # new or changed address: subscribe right away
+                if now >= next_keepalive and self._target is not None:
                     self._subscribe(first or not self._answering)
                     first = False
                     next_keepalive = now + KEEPALIVE_SECONDS
@@ -293,6 +311,7 @@ class QLabClient(threading.Thread):
             self.last_packet_at = now
         if not self._answering:
             self._track_answering()
+            self._clear_error("send ")
         try:
             messages = decode_packet(data)
         except OSCError as e:
@@ -323,18 +342,29 @@ class QLabClient(threading.Thread):
 
     def _on_reply(self, address: str, args: list[Any]) -> None:
         reply: dict[str, Any] = {"address": address[:200]}
+        data = ""
         if args and isinstance(args[0], str):
             try:
                 body = json.loads(args[0])
                 if isinstance(body, dict):
                     reply["status"] = _clip(body.get("status"))
+                    data = _clip(body.get("data")) if isinstance(body.get("data"), str) else ""
             except ValueError:
                 pass
+        is_connect = address.endswith("/connect")
         with self._lock:
-            self.last_reply = reply
-        if reply.get("status") in ("denied", "error"):
+            if is_connect:
+                # Kept apart: the /listen replies that follow would hide it.
+                self.connect_reply = dict(reply, data=data[:40])
+            else:
+                self.last_reply = reply
+        if is_connect and data.startswith("badpass"):
+            self._note_error("QLab refused the passcode (badpass) — check it on the monitor's edit page")
+        elif reply.get("status") in ("denied", "error"):
             self._note_error(f"QLab answered {address} with “{reply['status']}”"
                              + (" — check the passcode" if reply["status"] == "denied" else ""))
+        elif reply.get("status") == "ok":
+            self._clear_error()
 
 
 class QLabManager:

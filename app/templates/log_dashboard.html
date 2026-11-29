@@ -5,7 +5,7 @@
   <h1>{{ monitor.name }} <span class="muted">log</span></h1>
   <div class="page-tools">
     <a class="button" href="{{ url_for('web.monitor_detail', mid=monitor.id) }}">Details</a>
-    <a class="button" id="btn-csv" href="#">Export CSV</a>
+    <a class="button" id="btn-csv" href="#" title="This window, with the current search and event-type filter">Export CSV</a>
   </div>
 </div>
 
@@ -44,9 +44,15 @@
   const color = {{ monitor.display_color | tojson }};
   const storeKey = `spot.log.${monitorId}`;
   const PAGE = 200;
-  // Rows kept on the page. Live mode trims the oldest past this, so a
-  // dashboard left open all season doesn't grow without end.
+  const NEW_MAX = 500;       // new lines fetched per live poll
+  // Rows kept on the page while following live: the oldest are trimmed past
+  // this, so a page left open all season doesn't grow without end. After
+  // "Load older" the reader is paging back, so up to HARD_MAX are kept.
   const MAX_ROWS = 2000;
+  const HARD_MAX = 10000;
+  // Totals, histogram and type counts scan the whole window; live polls only
+  // ask for them this often (new lines are added to them in between).
+  const AGG_EVERY_MS = 30000;
 
   const urlArgs = new URLSearchParams(location.search);
   const winBtns = document.querySelectorAll('#windows [data-sec]');
@@ -56,11 +62,14 @@
   qInput.value = urlArgs.get('q') || '';
   let typeKey = urlArgs.get('type') || '';
 
+  const tbody = document.getElementById('rows');
   let rows = [];            // newest first: {id, ts, label}
-  const seen = new Set();   // ids currently shown
-  let hasMore = false;
+  let hasMore = false;      // older lines exist beyond the last row
+  let pagedBack = false;
   let gen = 0;              // bumps on every reset; stale responses are dropped
-  let ctrl = null;
+  let aggAt = 0;
+  let total = 0, bucketMs = 0;
+  let histData = [];
 
   const hist = new Chart(document.getElementById('hist'), {
     type: 'bar',
@@ -84,23 +93,44 @@
     return p;
   }
 
+  // Highlight on the raw text, escaping each piece (never regex over HTML).
   function highlight(text) {
-    const safe = Spot.escapeHtml(text);
     const q = qInput.value.trim();
-    if (!q) return safe;
-    const needle = Spot.escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return safe.replace(new RegExp(needle, 'gi'), m => `<mark>${m}</mark>`);
+    if (!q) return Spot.escapeHtml(text);
+    const lower = text.toLowerCase(), needle = q.toLowerCase();
+    let out = '', at = 0, i;
+    while ((i = lower.indexOf(needle, at)) !== -1) {
+      out += Spot.escapeHtml(text.slice(at, i)) + `<mark>${Spot.escapeHtml(text.slice(i, i + q.length))}</mark>`;
+      at = i + q.length;
+    }
+    return out + Spot.escapeHtml(text.slice(at));
+  }
+  const rowHtml = (r, isNew) =>
+    `<tr${isNew ? ' class="is-new"' : ''}><td class="ts"><time>${Spot.fmtDateTime(r.ts)}</time></td>` +
+    `<td class="line">${highlight(r.label)}</td></tr>`;
+
+  function renderAll() {
+    tbody.innerHTML = rows.length ? rows.map(r => rowHtml(r, false)).join('')
+      : '<tr><td colspan="2" class="muted">No lines in this window.</td></tr>';
+    document.getElementById('btn-older').hidden = !hasMore;
   }
 
-  function renderRows(freshIds) {
-    const tb = document.getElementById('rows');
-    if (!rows.length) {
-      tb.innerHTML = '<tr><td colspan="2" class="muted">No lines in this window.</td></tr>';
-    } else {
-      tb.innerHTML = rows.map(r =>
-        `<tr${freshIds && freshIds.has(r.id) ? ' class="is-new"' : ''}><td class="ts"><time>${Spot.fmtDateTime(r.ts)}</time></td>` +
-        `<td class="line">${highlight(r.label)}</td></tr>`).join('');
-    }
+  // Only touch the DOM for what changed: new rows on top, trimmed ones below.
+  function prependRows(fresh) {
+    if (!rows.length || !tbody.querySelector('time')) { rows = fresh.concat(rows); return renderAll(); }
+    rows = fresh.concat(rows);
+    tbody.insertAdjacentHTML('afterbegin', fresh.map(r => rowHtml(r, true)).join(''));
+  }
+
+  function trim(startMs) {
+    let drop = 0;
+    while (rows.length - drop > 0 && new Date(rows[rows.length - 1 - drop].ts).valueOf() < startMs) drop++;
+    const cap = pagedBack ? HARD_MAX : MAX_ROWS;
+    if (rows.length - drop > cap) { drop = rows.length - cap; hasMore = true; }
+    if (!drop) return;
+    rows.length -= drop;
+    for (let k = 0; k < drop && tbody.lastElementChild; k++) tbody.lastElementChild.remove();
+    if (!rows.length) renderAll();
     document.getElementById('btn-older').hidden = !hasMore;
   }
 
@@ -119,47 +149,77 @@
        ${Spot.escapeHtml(a.message)} <span class="muted">since ${Spot.fmtDateTime(a.started_at)}</span></div>`).join('');
   }
 
-  // Newest page (on load, on a filter change, and every live poll). New
-  // lines are merged in at the top; older pages already loaded stay.
-  async function tick() {
-    if (ctrl) ctrl.abort();
-    ctrl = new AbortController();
-    const myGen = gen;
-    const r = await fetch(`/data/monitor/${monitorId}/log?${params()}`, { signal: ctrl.signal });
-    const pill = document.getElementById('live-status');
-    if (!r.ok) { pill.classList.add('down'); return; }
-    pill.classList.remove('down');
-    const j = await r.json();
-    if (myGen !== gen) return;
-    const end = new Date(j.end).valueOf();
-    const startMs = new Date(j.start).valueOf();
-    hist.data.datasets[0].data = j.histogram.map(([t, n]) => ({ x: t + j.bucket_seconds * 500, y: n }));
+  function drawHist(startMs, endMs) {
+    // Bars sit mid-bucket, but the current bucket's middle can still be in
+    // the future: keep every bar inside the axis or Chart.js ignores it when
+    // sizing the y scale.
+    hist.data.datasets[0].data = histData.map(([t, n]) =>
+      ({ x: Math.min(Math.max(t + bucketMs / 2, startMs), endMs), y: n }));
     hist.options.scales.x.min = startMs;
-    hist.options.scales.x.max = end;
+    hist.options.scales.x.max = endMs;
     hist.update('none');
-    renderTypes(j.types);
+  }
 
-    const fresh = new Set();
-    if (!rows.length) {
+  function addToHist(entries) {
+    if (!bucketMs) return;
+    for (const e of entries) {
+      const b = Math.floor(new Date(e.ts).valueOf() / bucketMs) * bucketMs;
+      const last = histData[histData.length - 1];
+      if (last && last[0] === b) last[1]++;
+      else if (!last || last[0] < b) histData.push([b, 1]);
+    }
+  }
+
+  function summary() {
+    document.getElementById('summary').textContent =
+      `${Spot.fmtInt(total)} line${total === 1 ? '' : 's'} in the last ${Spot.fmtDuration(windowSec)}` +
+      (qInput.value.trim() || typeKey ? ' matching' : '') +
+      ` · showing ${Spot.fmtInt(rows.length)}` + (bucketMs ? ` · bars are ${Spot.fmtDuration(bucketMs / 1000)}` : '');
+  }
+
+  const pill = document.getElementById('live-status');
+  async function getJson(url) {
+    let r;
+    try { r = await fetch(url); } catch (e) { pill.classList.add('down'); return null; }
+    if (!r.ok) { pill.classList.add('down'); return null; }
+    pill.classList.remove('down');
+    return r.json();
+  }
+
+  async function tick() {
+    const myGen = gen;
+    const full = !rows.length || Date.now() - aggAt >= AGG_EVERY_MS;
+    const newest = rows[0];
+    let j;
+    if (newest) {
+      // Only what arrived since the newest row shown (cheap), plus the
+      // aggregates now and then.
+      j = await getJson(`/data/monitor/${monitorId}/log?` + params({
+        after_ts: newest.ts, after_id: newest.id, limit: NEW_MAX, aggregates: full ? '1' : '0' }));
+      if (!j || myGen !== gen) return;
+      if (j.has_more) { gen++; rows = []; return tick(); }  // too many to merge: start over
+      const fresh = j.entries.slice().reverse();
+      if (fresh.length) prependRows(fresh);
+      if (!full) { total += fresh.length; addToHist(fresh); }
+    } else {
+      j = await getJson(`/data/monitor/${monitorId}/log?` + params());
+      if (!j || myGen !== gen) return;
       rows = j.entries.slice();
       hasMore = j.has_more;
-    } else {
-      const add = j.entries.filter(e => !seen.has(e.id));
-      add.forEach(e => fresh.add(e.id));
-      // A full page of unseen lines means there may be a gap: start over.
-      if (add.length >= PAGE) { rows = j.entries.slice(); hasMore = j.has_more; fresh.clear(); }
-      else rows = add.concat(rows);
-      // Lines that slid out of the window go.
-      while (rows.length && new Date(rows[rows.length - 1].ts).valueOf() < startMs) rows.pop();
+      renderAll();
     }
-    if (rows.length > MAX_ROWS) { rows.length = MAX_ROWS; hasMore = true; }
-    seen.clear(); rows.forEach(e => seen.add(e.id));
-    const shown = rows.length;
-    document.getElementById('summary').textContent =
-      `${Spot.fmtInt(j.total)} line${j.total === 1 ? '' : 's'} in the last ${Spot.fmtDuration(windowSec)}` +
-      (qInput.value.trim() || typeKey ? ' matching' : '') +
-      ` · showing ${Spot.fmtInt(shown)} · bars are ${Spot.fmtDuration(j.bucket_seconds)}`;
-    renderRows(fresh);
+    const startMs = new Date(j.start).valueOf(), endMs = new Date(j.end).valueOf();
+    if (j.histogram) {
+      aggAt = Date.now();
+      total = j.total;
+      bucketMs = j.bucket_seconds * 1000;
+      histData = j.histogram.map(([t, n]) => [t, n]);
+      renderTypes(j.types);
+    }
+    while (histData.length && histData[0][0] + bucketMs < startMs) histData.shift();
+    drawHist(startMs, endMs);
+    trim(startMs);
+    summary();
     fetchAlerts();
   }
 
@@ -167,8 +227,8 @@
   async function fetchAlerts() {
     if (Date.now() - alertsAt < 15000) return;
     alertsAt = Date.now();
-    const r = await fetch(`/data/latest?ids=${monitorId}`);
-    if (r.ok) { const j = await r.json(); renderAlerts((j.monitors[0] || {}).alerts); }
+    const j = await getJson(`/data/latest?ids=${monitorId}`);
+    if (j) renderAlerts((j.monitors[0] || {}).alerts);
   }
 
   async function loadOlder() {
@@ -178,18 +238,24 @@
     const btn = document.getElementById('btn-older');
     btn.disabled = true;
     try {
-      const r = await fetch(`/data/monitor/${monitorId}/log?${params({ before_ts: last.ts, before_id: last.id })}`);
-      if (!r.ok || myGen !== gen) return;
-      const j = await r.json();
-      for (const e of j.entries) if (!seen.has(e.id)) { rows.push(e); seen.add(e.id); }
+      const j = await getJson(`/data/monitor/${monitorId}/log?` +
+        params({ before_ts: last.ts, before_id: last.id, aggregates: '0' }));
+      if (!j || myGen !== gen) return;
+      pagedBack = true;
+      const ids = new Set(rows.map(r => r.id));
+      const older = j.entries.filter(e => !ids.has(e.id));
+      rows = rows.concat(older);
+      tbody.insertAdjacentHTML('beforeend', older.map(r => rowHtml(r, false)).join(''));
       hasMore = j.has_more;
-      renderRows(null);
+      if (rows.length > HARD_MAX) trim(0);
+      document.getElementById('btn-older').hidden = !hasMore;
+      summary();
     } finally { btn.disabled = false; }
   }
 
   function reset() {
     gen++;
-    rows = []; seen.clear(); hasMore = false;
+    rows = []; hasMore = false; pagedBack = false; aggAt = 0;
     const url = new URL(location.href);
     url.searchParams.set('window', windowSec);
     qInput.value.trim() ? url.searchParams.set('q', qInput.value.trim()) : url.searchParams.delete('q');
@@ -200,8 +266,7 @@
   }
 
   const refreshMs = () => windowSec <= 86400 ? 3000 : 15000;
-  const run = () => tick().catch(e => { if (e.name !== 'AbortError') throw e; });
-  const poll = Spot.poller(run, refreshMs());
+  const poll = Spot.poller(() => tick(), refreshMs());
 
   function setWindow(sec) {
     windowSec = sec;
@@ -227,11 +292,14 @@
     if (poll.paused) { poll.resume(); pauseBtn.textContent = 'Pause'; pauseBtn.classList.remove('active'); }
     else { poll.pause(); pauseBtn.textContent = 'Resume'; pauseBtn.classList.add('active'); }
   });
+  // Export the window with the same search / event-type filter as the page.
   document.getElementById('btn-csv').addEventListener('click', e => {
     e.preventDefault();
     const end = new Date(), start = new Date(end - windowSec * 1000);
-    Spot.download(`/data/monitor/${monitorId}/export.csv?` +
-      new URLSearchParams({ start: start.toISOString(), end: end.toISOString() }), e.currentTarget, 'CSV');
+    const p = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+    if (qInput.value.trim()) p.set('q', qInput.value.trim());
+    if (typeKey) p.set('type', typeKey);
+    Spot.download(`/data/monitor/${monitorId}/export.csv?${p}`, e.currentTarget, 'CSV');
   });
   setWindow(windowSec);
 })();

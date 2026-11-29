@@ -181,7 +181,7 @@ printf '92.3' | nc -u -w1 {{ request.host.split(':')[0] }} {{ monitor.port }}
 <div class="row">
   <a class="button" href="{{ url_for('web.monitor_dashboard', mid=monitor.id) }}">{{ 'Log' if monitor.is_log else 'Live dashboard' }}</a>
   {% if not monitor.is_log %}<a class="button" href="{{ url_for('web.monitor_query', mid=monitor.id) }}">Query &amp; export</a>{% endif %}
-  <a class="button" href="{{ url_for('web.reports', ids=monitor.id) }}">Report</a>
+  {% if not monitor.is_log %}<a class="button" href="{{ url_for('web.reports', ids=monitor.id) }}">Report</a>{% endif %}
   <a class="button" href="{{ url_for('web.monitor_edit', mid=monitor.id) }}">Edit</a>
   <form method="post" action="{{ url_for('web.monitor_toggle', mid=monitor.id) }}" class="inline">
     <input type="hidden" name="next" value="{{ url_for('web.monitor_detail', mid=monitor.id) }}">

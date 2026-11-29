@@ -3,6 +3,50 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.16.0 — 2026-11-29
+
+**No action needed to upgrade**: new columns on `monitors` are added
+automatically at start-up. `git pull` and restart as usual.
+
+### Added
+- **QLab monitors.** A new listener type subscribes to a QLab 5 workspace's
+  show control broadcast (OSC over UDP) and records every GO, cue start/stop,
+  pause/resume/panic/stop/reset as a log line, e.g. `GO 24 · intro music
+  (Audio)`. Spot re-sends `/udpKeepAlive` and `/listen` every 20 s (QLab
+  forgets UDP clients after 61 s and after a workspace is reopened), supports
+  a passcode and a workspace ID, and shows on the monitor page whether QLab
+  is answering, with the latest events.
+- **Log monitors.** HTTP, TCP and UDP monitors can record text lines instead
+  of numbers (*Records → Log*). Logs get their own page instead of the chart
+  dashboard: newest lines first, live, with a search box, QLab event-type
+  filters with counts, an activity histogram, paging back and a filtered CSV
+  export. Log tiles show the newest line and lines per hour; logs are left
+  off the wall display, Reports and Shows.
+- **Forwarding to syslog (e.g. FetchLog).** Set a destination on
+  *Setup → Logging → Log monitor forwarding* and tick *Forward to syslog* on
+  a log monitor: each new line is sent as RFC 5424 syslog with the monitor's
+  name as host name. Spot keeps its own copy for the retention period.
+- `GET /api/v1/monitors` now includes each monitor's `kind`, and a log
+  monitor's `latest` is its newest line.
+
+### Fixed
+- **TCP monitors lost lines when busy.** With all 32 connection slots in use,
+  new connections were accepted and closed at once, so senders' lines
+  vanished without an error (about half were lost in a load test). Spot now
+  waits for a free slot and leaves new connections queued, and logs "busy"
+  at most every 30 s instead of once per connection.
+- The tail of a TCP line longer than 8 KiB was stored as a line of its own;
+  it is now dropped with the rest of that line.
+- Lines still buffered on a TCP connection were stored after their monitor
+  was disabled, and caused tracebacks after it was deleted.
+- A TCP listener stopped for good if the server couldn't start a thread.
+- Payloads containing NUL bytes made HTTP ingest answer 500 and TCP/UDP log
+  a traceback per line; control characters are now replaced with spaces.
+- The home page refresh scanned every reading of the last hour across all
+  monitors instead of using the index.
+- Syslog lines cut at 8 KiB could end in half a UTF-8 character, which made
+  collectors show the whole line garbled.
+
 ## 1.15.0 — 2026-11-19
 
 **No action needed to upgrade**: no schema change. `git pull` and restart as

@@ -671,7 +671,9 @@ def show_edit(sid: int):
 def _show_form(sid: int | None, prefill: dict | None):
     with session_scope() as s:
         show = show_view(_get_show_or_404(s, sid)) if sid is not None else prefill
-        monitors = [monitor_view(m) for m in s.scalars(select(Monitor).order_by(Monitor.name))]
+        # Shows chart and summarise values; log monitors have none.
+        monitors = [monitor_view(m) for m in s.scalars(
+            select(Monitor).where(Monitor.kind != "log").order_by(Monitor.name))]
     for m in monitors:
         m["location_key"] = m["location"] or ""
     return render_template("show_form.html", show=show, is_new=sid is None,
@@ -884,8 +886,11 @@ def logging_forward():
     facility = _form_str("forward_facility", "local1").lower()
     if protocol not in ("udp", "tcp") or facility not in logcfg.FACILITIES:
         flash("Unknown transport or facility.", "error")
-    elif address and re.fullmatch(r"\[?[A-Za-z0-9_.:-]+\]?:\d{1,5}", address) is None:
-        flash("Forwarding destination must look like host:port (e.g. fetchlog:514), or be blank.", "error")
+    elif address and (re.fullmatch(r"\[?[A-Za-z0-9_.:-]+\]?:\d{1,5}", address) is None
+                      or logforward.address_problem(address)):
+        flash("Forwarding destination must look like host:port (e.g. fetchlog:514), or be blank"
+              + (f": {logforward.address_problem(address)}." if logforward.address_problem(address) else "."),
+              "error")
     else:
         logforward.ForwardSettings(address=address, protocol=protocol, facility=facility).save()
         logforward.reload()
@@ -1064,7 +1069,8 @@ def storage():
 def reports():
     """Compare monitors on one chart and export PDF/CSV reports."""
     with session_scope() as s:
-        rows = [monitor_view(m) for m in s.query(Monitor).order_by(Monitor.name).all()]
+        rows = [monitor_view(m) for m in s.query(Monitor).filter(Monitor.kind != "log")
+                .order_by(Monitor.name).all()]
         recent_shows = [show_view(x) for x in s.scalars(
             select(Show).where(Show.starts_at <= datetime.now(timezone.utc))
             .order_by(Show.starts_at.desc()).limit(50))]
@@ -1550,8 +1556,9 @@ def _save_monitor(mid: int | None):
     qlab_port: int | None = None
     if listener_type == "qlab":
         qlab_host = _form_str("qlab_host")[:255] or None
-        _check(bool(qlab_host) and re.fullmatch(r"[A-Za-z0-9_.:\[\]-]+", qlab_host) is not None,
-               "QLab host: the QLab Mac's IP address or host name.")
+        _check(bool(qlab_host) and re.fullmatch(r"[A-Za-z0-9_.-]+", qlab_host) is not None
+               and ".." not in qlab_host and all(len(p) <= 63 for p in qlab_host.split(".")),
+               "QLab host: the QLab Mac's IPv4 address or host name (IPv6 isn't supported).")
         port_err = "QLab port must be 1–65535 (QLab listens on 53000)."
         qlab_port = _form_int("qlab_port", str(qlab.DEFAULT_PORT), port_err)
         _check(1 <= qlab_port <= 65535, port_err)

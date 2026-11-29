@@ -124,8 +124,21 @@ def parse_payload(raw: str, regex: str | None = None) -> tuple[Optional[float], 
         return None, text
 
 
+# C0 control characters other than tab: PostgreSQL text can't hold NUL, and
+# the rest only garble pages and syslog lines.
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def clean_label(label: Optional[str]) -> Optional[str]:
+    if label is None:
+        return None
+    label = _CONTROL_CHARS.sub(" ", label).strip()
+    return label or None
+
+
 def store_reading(monitor_id: int, value: Optional[float], label: Optional[str],
                   ts: Optional[datetime] = None) -> int:
+    label = clean_label(label)
     if value is None and not label:
         raise MalformedData("reading must have a value or label")
     if value is not None:

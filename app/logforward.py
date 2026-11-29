@@ -34,6 +34,11 @@ log = logging.getLogger("spot.logforward")
 
 SETTING_KEY = "log_forward"
 QUEUE_MAX = 10_000
+# The queue is also capped by size, so an outage can't hold ~10k × 8 KiB.
+QUEUE_MAX_BYTES = 8 * 1024 * 1024
+# While the destination can't be reached, lines wait (up to the caps above)
+# and a reconnect is tried this often instead of once per line.
+RETRY_SECONDS = 15
 # Per-monitor forwarding choices are re-read this often (and on save).
 REFRESH_SECONDS = 30
 MAX_LINE_BYTES = 8192
@@ -87,12 +92,33 @@ def syslog_name(text: str | None, fallback: str) -> str:
     return (out or fallback)[:48]
 
 
+def utf8_clip(data: bytes, limit: int) -> bytes:
+    """Cut to at most `limit` bytes without splitting a UTF-8 character (a
+    broken sequence makes collectors decode the whole line as latin-1)."""
+    if len(data) <= limit:
+        return data
+    return data[:limit].decode("utf-8", "ignore").encode("utf-8")
+
+
 def frame(facility: str, hostname: str, app: str, ts: datetime, message: str) -> bytes:
     pri = _FACILITY_MAP.get(facility, _FACILITY_MAP["local1"]) * 8 + 6  # informational
     stamp = ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     msg = " ".join(message.split())  # one line
     line = f"<{pri}>1 {stamp} {hostname} {app} - - - {msg}"
-    return line.encode("utf-8", "replace")[:MAX_LINE_BYTES]
+    return utf8_clip(line.encode("utf-8", "replace"), MAX_LINE_BYTES)
+
+
+def address_problem(address: str) -> str | None:
+    """Why a host:port destination can't work, or None."""
+    host, _, port = address.rpartition(":")
+    host = host.strip("[]")
+    if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+        return "use host:port with a port from 1 to 65535"
+    try:
+        host.encode("idna")
+    except UnicodeError:
+        return f"“{host}” is not a valid host name"
+    return None
 
 
 class _PreframedSender(SyslogSender):
@@ -117,29 +143,39 @@ class LogForwarder(threading.Thread):
         self.settings = ForwardSettings()
         self._sender: _PreframedSender | None = None
         self._sender_key: tuple | None = None
+        self._retry_at = 0.0
+        self._bytes = 0           # approximate size of what's queued
         self.queued = 0
         self.dropped = 0
+        # Totals for the life of the process (a sender is rebuilt per destination).
+        self._sent_before = 0
+        self._failed_before = 0
         self.last_error: str | None = None
 
     # -- called from ingest threads (must never block) -------------------------
 
     def submit(self, monitor_id: int, ts: datetime, label: str) -> None:
+        size = len(label) + 64
         with self._lock:
             target = self._targets.get(monitor_id)
-        if target is None:
-            return
-        try:
-            self._q.put_nowait((target, ts, label))
-            with self._lock:
-                self.queued += 1
-        except queue.Full:
-            with self._lock:
+            if target is None:
+                return
+            if self._bytes + size > QUEUE_MAX_BYTES:
                 self.dropped += 1
+                return
+            try:
+                self._q.put_nowait((target, ts, label, size))
+            except queue.Full:
+                self.dropped += 1
+                return
+            self._bytes += size
+            self.queued += 1
 
     def reload(self) -> None:
-        """Monitors or settings changed: re-read before the next line."""
+        """Monitors or settings changed: the worker re-reads them before its
+        next line (refreshes only ever run on the worker, so an older
+        snapshot can't overwrite a newer one)."""
         self._reload.set()
-        self._refresh(force=True)
 
     # -- worker ---------------------------------------------------------------
 
@@ -147,6 +183,9 @@ class LogForwarder(threading.Thread):
         self._stop_event.set()
 
     def _refresh(self, force: bool = False) -> None:
+        if self._reload.is_set():
+            self._reload.clear()
+            force = True
         if not force and time.monotonic() - self._loaded < REFRESH_SECONDS:
             return
         settings = ForwardSettings.load()
@@ -170,6 +209,8 @@ class LogForwarder(threading.Thread):
         self._loaded = time.monotonic()
 
     def _get_sender(self) -> _PreframedSender | None:
+        """The sender for the current destination; None while it's off or
+        can't be reached (then retried every RETRY_SECONDS, not per line)."""
         st = self.settings
         key = (st.address, st.protocol)
         if not st.address:
@@ -177,19 +218,34 @@ class LogForwarder(threading.Thread):
             return None
         if self._sender is not None and self._sender_key == key:
             return self._sender
-        self._close_sender()
-        try:
-            self._sender = _PreframedSender(st.address, st.protocol, st.facility, "spot")
+        if self._sender_key != key:
+            self._close_sender()
             self._sender_key = key
+            self._retry_at = 0.0
             self.last_error = None
-        except OSError as e:
-            self.last_error = str(e)
-            log.warning("log forwarding destination %s unusable: %s", st.address, e)
+        if time.monotonic() < self._retry_at:
+            return None
+        problem = address_problem(st.address)
+        try:
+            if problem:
+                raise OSError(problem)
+            self._sender = _PreframedSender(st.address, st.protocol, st.facility, "spot")
+            self.last_error = None
+            log.info("log forwarding connected: %s %s", st.protocol, st.address)
+        except Exception as e:  # OSError, and UnicodeError from a bad name
+            self._retry_at = time.monotonic() + RETRY_SECONDS
+            msg = str(e) or e.__class__.__name__
+            if msg != self.last_error:
+                log.warning("log forwarding destination %s unusable (retrying every %d s): %s",
+                            st.address, RETRY_SECONDS, msg)
+            self.last_error = msg
             return None
         return self._sender
 
     def _close_sender(self) -> None:
         if self._sender is not None:
+            self._sent_before += self._sender.sent
+            self._failed_before += self._sender.failed
             try:
                 self._sender.close()
             except Exception:
@@ -197,32 +253,51 @@ class LogForwarder(threading.Thread):
         self._sender = None
         self._sender_key = None
 
+    def _take(self) -> None:
+        """Remove the head line from the queue (sent or given up on)."""
+        item = self._q.get_nowait()
+        with self._lock:
+            self._bytes -= item[3]
+
     def run(self) -> None:
-        self._refresh(force=True)
-        try:
-            while not self._stop_event.is_set():
-                try:
-                    item = self._q.get(timeout=1.0)
-                except queue.Empty:
-                    self._refresh()
-                    continue
-                self._refresh()
-                sender = self._get_sender()
-                if sender is None:
-                    with self._lock:
-                        self.dropped += 1
-                    if self.last_error:
-                        time.sleep(1.0)  # unusable destination: don't spin through the queue
-                    continue
-                (hostname, app), ts, label = item
-                rec = logging.LogRecord("spot.logforward", logging.INFO, __file__, 0,
-                                        "", None, None)
-                rec.spot_frame = frame(self.settings.facility, hostname, app, ts, label)
-                sender.handle(rec)
-                if sender.last_error:
-                    self.last_error = sender.last_error
-        finally:
-            self._close_sender()
+        while not self._stop_event.is_set():
+            try:
+                self._run_once()
+            except Exception:
+                # Never let one bad line or destination end forwarding for good.
+                log.exception("log forwarder error")
+                self._stop_event.wait(1.0)
+        self._close_sender()
+
+    def _run_once(self) -> None:
+        self._refresh()
+        if self._q.empty():
+            self._stop_event.wait(0.5)
+            return
+        if not self.settings.address:
+            # Forwarding turned off: what's waiting is dropped.
+            while not self._q.empty():
+                self._take()
+                with self._lock:
+                    self.dropped += 1
+            return
+        sender = self._get_sender()
+        if sender is None:
+            # Unreachable: keep the lines (the queue caps bound them) and wait.
+            self._stop_event.wait(1.0)
+            return
+        (hostname, app), ts, label, _size = self._q.queue[0]
+        rec = logging.LogRecord("spot.logforward", logging.INFO, __file__, 0, "", None, None)
+        rec.spot_frame = frame(self.settings.facility, hostname, app, ts, label)
+        failed_before = sender.failed
+        sender.handle(rec)
+        if sender.failed > failed_before:
+            # Lost connection: SyslogSender backs off; keep this line and wait.
+            # New lines are dropped at submit() once the queue caps are hit.
+            self.last_error = sender.last_error
+            self._stop_event.wait(1.0)
+            return
+        self._take()
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -235,9 +310,10 @@ class LogForwarder(threading.Thread):
                 "queued": self.queued,
                 "waiting": self._q.qsize(),
                 "dropped": self.dropped,
-                "sent": s.sent if s else 0,
-                "failed": s.failed if s else 0,
-                "last_error": (s.last_error if s and s.last_error else self.last_error),
+                "sent": self._sent_before + (s.sent if s else 0),
+                "failed": self._failed_before + (s.failed if s else 0),
+                "last_error": self.last_error or (s.last_error if s else None),
+                "alive": self.is_alive(),
             }
 
 

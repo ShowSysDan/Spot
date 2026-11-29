@@ -262,7 +262,9 @@ class SyslogSender(logging.Handler):
         ts = ts[:4] + (" " + ts[5] if ts[4] == "0" else ts[4:6]) + ts[6:]  # "Oct  4" day padding
         msg = self.format(record).replace("\n", " ")
         line = f"<{pri}>{ts} {self.hostname} {self.tag}[{os.getpid()}]: {msg}"
-        data = line.encode("utf-8", "replace")[: self.MAX_BYTES]
+        data = line.encode("utf-8", "replace")
+        if len(data) > self.MAX_BYTES:  # cut on a character boundary, not mid-UTF-8
+            data = data[: self.MAX_BYTES].decode("utf-8", "ignore").encode("utf-8")
         return data + b"\n" if self._sock_kind == socket.SOCK_STREAM else data
 
     def _peer_closed(self) -> bool:

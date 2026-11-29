@@ -153,16 +153,23 @@ def monitors():
     with session_scope() as s:
         out = []
         for m in s.scalars(select(Monitor).order_by(Monitor.name)):
+            is_log = m.kind == "log"
+            # A log's lines have no value: looking for one would walk its whole history.
             last = s.execute(
-                select(Reading.ts, Reading.value)
-                .where(Reading.monitor_id == m.id, Reading.value.is_not(None))
+                select(Reading.ts, Reading.value, Reading.label)
+                .where(Reading.monitor_id == m.id,
+                       Reading.label.is_not(None) if is_log else Reading.value.is_not(None))
                 .order_by(Reading.ts.desc()).limit(1)
             ).first()
+            latest = None
+            if last is not None:
+                latest = ({"ts": iso_local(last.ts), "line": last.label} if is_log
+                          else {"ts": iso_local(last.ts), "value": last.value})
             out.append({
                 "id": m.id, "name": m.name, "unit": m.unit, "location": m.location,
-                "category": m.category,
+                "category": m.category, "kind": m.kind or "numeric",
                 "description": m.description, "enabled": m.enabled,
-                "latest": {"ts": iso_local(last.ts), "value": last.value} if last else None,
+                "latest": latest,
             })
     return jsonify({"monitors": out})
 

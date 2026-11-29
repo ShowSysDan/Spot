@@ -94,9 +94,10 @@
           {% endif %}
         </td>
         <td class="actions">
-          <a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">Dashboard</a>
+          {% if not m.is_log %}<a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">Dashboard</a>{% endif %}
+          {% if m.is_log %}<a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">Log</a>{% else %}
           <a href="{{ url_for('web.monitor_query', mid=m.id) }}">Query</a>
-          <a href="{{ url_for('web.reports', ids=m.id) }}">Report</a>
+          <a href="{{ url_for('web.reports', ids=m.id) }}">Report</a>{% endif %}
           <a href="{{ url_for('web.monitor_edit', mid=m.id) }}">Edit</a>
           <form method="post" action="{{ url_for('web.monitor_toggle', mid=m.id) }}" class="inline">
             <button type="submit" class="link">{{ 'Disable' if m.enabled else 'Enable' }}</button>
