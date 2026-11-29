@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+{% block title %}{{ monitor.name }} — Log — Spot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ monitor.name }} <span class="muted">log</span></h1>
+  <div class="page-tools">
+    <a class="button" href="{{ url_for('web.monitor_detail', mid=monitor.id) }}">Details</a>
+    <a class="button" id="btn-csv" href="#">Export CSV</a>
+  </div>
+</div>
+
+<div class="toolbar">
+  <div class="chips" id="windows" role="group" aria-label="Time window">
+    <button type="button" data-sec="900">15m</button>
+    <button type="button" data-sec="3600">1h</button>
+    <button type="button" data-sec="10800">3h</button>
+    <button type="button" data-sec="21600">6h</button>
+    <button type="button" data-sec="43200">12h</button>
+    <button type="button" data-sec="86400">24h</button>
+    <button type="button" data-sec="259200">3d</button>
+    <button type="button" data-sec="604800">7d</button>
+    <button type="button" data-sec="2592000">30d</button>
+  </div>
+  <input type="search" id="q" class="log-search" placeholder="Search lines…" aria-label="Search lines" maxlength="200">
+  <button type="button" id="btn-pause" class="button">Pause</button>
+  <span id="live-status" class="live-pill" title="New lines appear every few seconds while this tab is visible"><span class="dot"></span> live</span>
+</div>
+
+<div class="chips log-types" id="types" role="group" aria-label="Event type" hidden></div>
+
+<div id="alert-banners"></div>
+<div class="chart-wrap log-hist"><canvas id="hist"></canvas></div>
+<p class="muted" id="summary">Loading…</p>
+
+<table class="grid log-table">
+  <thead><tr><th>Time</th><th>Line</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="2" class="muted">Loading…</td></tr></tbody>
+</table>
+<div class="row"><button type="button" class="button" id="btn-older" hidden>Load older lines</button></div>
+
+<script>
+(function () {
+  const monitorId = {{ monitor.id }};
+  const color = {{ monitor.display_color | tojson }};
+  const storeKey = `spot.log.${monitorId}`;
+  const PAGE = 200;
+  // Rows kept on the page. Live mode trims the oldest past this, so a
+  // dashboard left open all season doesn't grow without end.
+  const MAX_ROWS = 2000;
+
+  const urlArgs = new URLSearchParams(location.search);
+  const winBtns = document.querySelectorAll('#windows [data-sec]');
+  let windowSec = Number(urlArgs.get('window')) || Number(Spot.store.get(`${storeKey}.window`, 86400));
+  if (![...winBtns].some(b => Number(b.dataset.sec) === windowSec)) windowSec = 86400;
+  const qInput = document.getElementById('q');
+  qInput.value = urlArgs.get('q') || '';
+  let typeKey = urlArgs.get('type') || '';
+
+  let rows = [];            // newest first: {id, ts, label}
+  const seen = new Set();   // ids currently shown
+  let hasMore = false;
+  let gen = 0;              // bumps on every reset; stale responses are dropped
+  let ctrl = null;
+
+  const hist = new Chart(document.getElementById('hist'), {
+    type: 'bar',
+    data: { datasets: [{ data: [], backgroundColor: Spot.alpha(color, 0.55), borderWidth: 0,
+                         barPercentage: 1, categoryPercentage: 1 }] },
+    options: {
+      animation: false, parsing: false, maintainAspectRatio: false,
+      scales: { x: { type: 'time', grid: { display: false } },
+                y: { beginAtZero: true, ticks: { precision: 0 }, title: { display: true, text: 'lines' } } },
+      plugins: { legend: { display: false },
+                 tooltip: { callbacks: { label: i => `${Spot.fmtInt(i.parsed.y)} lines` } } },
+    },
+  });
+
+  function params(extra) {
+    const p = new URLSearchParams({ seconds: windowSec, limit: PAGE });
+    const q = qInput.value.trim();
+    if (q) p.set('q', q);
+    if (typeKey) p.set('type', typeKey);
+    for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
+    return p;
+  }
+
+  function highlight(text) {
+    const safe = Spot.escapeHtml(text);
+    const q = qInput.value.trim();
+    if (!q) return safe;
+    const needle = Spot.escapeHtml(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return safe.replace(new RegExp(needle, 'gi'), m => `<mark>${m}</mark>`);
+  }
+
+  function renderRows(freshIds) {
+    const tb = document.getElementById('rows');
+    if (!rows.length) {
+      tb.innerHTML = '<tr><td colspan="2" class="muted">No lines in this window.</td></tr>';
+    } else {
+      tb.innerHTML = rows.map(r =>
+        `<tr${freshIds && freshIds.has(r.id) ? ' class="is-new"' : ''}><td class="ts"><time>${Spot.fmtDateTime(r.ts)}</time></td>` +
+        `<td class="line">${highlight(r.label)}</td></tr>`).join('');
+    }
+    document.getElementById('btn-older').hidden = !hasMore;
+  }
+
+  function renderTypes(types) {
+    const box = document.getElementById('types');
+    if (!types) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `<button type="button" data-type="" class="${typeKey ? '' : 'active'}">All</button>` +
+      types.map(t => `<button type="button" data-type="${Spot.escapeHtml(t.key)}" class="${t.key === typeKey ? 'active' : ''}">` +
+        `${Spot.escapeHtml(t.label)}<span class="count">${Spot.fmtInt(t.count)}</span></button>`).join('');
+  }
+
+  function renderAlerts(alerts) {
+    document.getElementById('alert-banners').innerHTML = (alerts || []).map(a =>
+      `<div class="alert-banner ${a.acknowledged ? 'is-acked' : ''}"><strong>${Spot.escapeHtml(a.kind.toUpperCase())}</strong>
+       ${Spot.escapeHtml(a.message)} <span class="muted">since ${Spot.fmtDateTime(a.started_at)}</span></div>`).join('');
+  }
+
+  // Newest page (on load, on a filter change, and every live poll). New
+  // lines are merged in at the top; older pages already loaded stay.
+  async function tick() {
+    if (ctrl) ctrl.abort();
+    ctrl = new AbortController();
+    const myGen = gen;
+    const r = await fetch(`/data/monitor/${monitorId}/log?${params()}`, { signal: ctrl.signal });
+    const pill = document.getElementById('live-status');
+    if (!r.ok) { pill.classList.add('down'); return; }
+    pill.classList.remove('down');
+    const j = await r.json();
+    if (myGen !== gen) return;
+    const end = new Date(j.end).valueOf();
+    const startMs = new Date(j.start).valueOf();
+    hist.data.datasets[0].data = j.histogram.map(([t, n]) => ({ x: t + j.bucket_seconds * 500, y: n }));
+    hist.options.scales.x.min = startMs;
+    hist.options.scales.x.max = end;
+    hist.update('none');
+    renderTypes(j.types);
+
+    const fresh = new Set();
+    if (!rows.length) {
+      rows = j.entries.slice();
+      hasMore = j.has_more;
+    } else {
+      const add = j.entries.filter(e => !seen.has(e.id));
+      add.forEach(e => fresh.add(e.id));
+      // A full page of unseen lines means there may be a gap: start over.
+      if (add.length >= PAGE) { rows = j.entries.slice(); hasMore = j.has_more; fresh.clear(); }
+      else rows = add.concat(rows);
+      // Lines that slid out of the window go.
+      while (rows.length && new Date(rows[rows.length - 1].ts).valueOf() < startMs) rows.pop();
+    }
+    if (rows.length > MAX_ROWS) { rows.length = MAX_ROWS; hasMore = true; }
+    seen.clear(); rows.forEach(e => seen.add(e.id));
+    const shown = rows.length;
+    document.getElementById('summary').textContent =
+      `${Spot.fmtInt(j.total)} line${j.total === 1 ? '' : 's'} in the last ${Spot.fmtDuration(windowSec)}` +
+      (qInput.value.trim() || typeKey ? ' matching' : '') +
+      ` · showing ${Spot.fmtInt(shown)} · bars are ${Spot.fmtDuration(j.bucket_seconds)}`;
+    renderRows(fresh);
+    fetchAlerts();
+  }
+
+  let alertsAt = 0;
+  async function fetchAlerts() {
+    if (Date.now() - alertsAt < 15000) return;
+    alertsAt = Date.now();
+    const r = await fetch(`/data/latest?ids=${monitorId}`);
+    if (r.ok) { const j = await r.json(); renderAlerts((j.monitors[0] || {}).alerts); }
+  }
+
+  async function loadOlder() {
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    const myGen = gen;
+    const btn = document.getElementById('btn-older');
+    btn.disabled = true;
+    try {
+      const r = await fetch(`/data/monitor/${monitorId}/log?${params({ before_ts: last.ts, before_id: last.id })}`);
+      if (!r.ok || myGen !== gen) return;
+      const j = await r.json();
+      for (const e of j.entries) if (!seen.has(e.id)) { rows.push(e); seen.add(e.id); }
+      hasMore = j.has_more;
+      renderRows(null);
+    } finally { btn.disabled = false; }
+  }
+
+  function reset() {
+    gen++;
+    rows = []; seen.clear(); hasMore = false;
+    const url = new URL(location.href);
+    url.searchParams.set('window', windowSec);
+    qInput.value.trim() ? url.searchParams.set('q', qInput.value.trim()) : url.searchParams.delete('q');
+    typeKey ? url.searchParams.set('type', typeKey) : url.searchParams.delete('type');
+    history.replaceState(null, '', url);
+    poll.setInterval(refreshMs());
+    poll.now();
+  }
+
+  const refreshMs = () => windowSec <= 86400 ? 3000 : 15000;
+  const run = () => tick().catch(e => { if (e.name !== 'AbortError') throw e; });
+  const poll = Spot.poller(run, refreshMs());
+
+  function setWindow(sec) {
+    windowSec = sec;
+    Spot.store.set(`${storeKey}.window`, String(sec));
+    winBtns.forEach(b => b.classList.toggle('active', Number(b.dataset.sec) === sec));
+    reset();
+  }
+  document.getElementById('windows').addEventListener('click', e => {
+    const b = e.target.closest('[data-sec]');
+    if (b) setWindow(Number(b.dataset.sec));
+  });
+  document.getElementById('types').addEventListener('click', e => {
+    const b = e.target.closest('[data-type]');
+    if (!b) return;
+    typeKey = b.dataset.type;
+    reset();
+  });
+  let qTimer = null;
+  qInput.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(reset, 300); });
+  document.getElementById('btn-older').addEventListener('click', loadOlder);
+  const pauseBtn = document.getElementById('btn-pause');
+  pauseBtn.addEventListener('click', () => {
+    if (poll.paused) { poll.resume(); pauseBtn.textContent = 'Pause'; pauseBtn.classList.remove('active'); }
+    else { poll.pause(); pauseBtn.textContent = 'Resume'; pauseBtn.classList.add('active'); }
+  });
+  document.getElementById('btn-csv').addEventListener('click', e => {
+    e.preventDefault();
+    const end = new Date(), start = new Date(end - windowSec * 1000);
+    Spot.download(`/data/monitor/${monitorId}/export.csv?` +
+      new URLSearchParams({ start: start.toISOString(), end: end.toISOString() }), e.currentTarget, 'CSV');
+  });
+  setWindow(windowSec);
+})();
+</script>
+{% endblock %}

@@ -10,6 +10,7 @@ from typing import Optional
 
 from sqlalchemy import func, select
 
+from . import logforward
 from .db import session_scope
 from .models import Monitor, Reading
 
@@ -131,6 +132,7 @@ def store_reading(monitor_id: int, value: Optional[float], label: Optional[str],
         value = _finite(float(value))
     if label is not None and len(label) > MAX_LABEL_CHARS:
         raise MalformedData(f"label longer than {MAX_LABEL_CHARS} characters")
+    created = False
     with session_scope() as s:
         if value is not None:
             decimals = s.execute(
@@ -165,13 +167,40 @@ def store_reading(monitor_id: int, value: Optional[float], label: Optional[str],
         )
         s.add(r)
         s.flush()
-        return r.id
+        rid, rts = r.id, r.ts
+        created = True
+    if created and value is None and label:
+        # After commit: only lines that were really stored get forwarded.
+        logforward.submit(monitor_id, rts, label)
+    return rid
+
+
+def parse_log_payload(raw: str) -> str:
+    """A log monitor's message: the whole text, or JSON's "label"/"message"."""
+    text = (raw or "").strip()
+    if not text:
+        raise MalformedData("empty payload")
+    if len(text) > MAX_PAYLOAD_CHARS:
+        raise MalformedData(f"payload longer than {MAX_PAYLOAD_CHARS} characters")
+    if text.startswith("{"):
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(obj, dict):
+            for k in ("label", "message", "msg"):
+                if isinstance(obj.get(k), str) and obj[k].strip():
+                    return obj[k].strip()
+    return text
 
 
 def ingest_raw(monitor_id: int, monitor_name: str, raw: str, source: str,
-               regex: str | None = None) -> int:
+               regex: str | None = None, kind: str = "numeric") -> int:
     try:
-        v, lbl = parse_payload(raw, regex)
+        if kind == "log":
+            v, lbl = None, parse_log_payload(raw)
+        else:
+            v, lbl = parse_payload(raw, regex)
         rid = store_reading(monitor_id, v, lbl)
         log.debug("ingest ok monitor=%s src=%s value=%s label=%s id=%s",
                   monitor_name, source, v, lbl, rid)

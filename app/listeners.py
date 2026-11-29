@@ -27,12 +27,13 @@ class _BaseListener(threading.Thread):
     proto: str = ""
 
     def __init__(self, monitor_id: int, monitor_name: str, port: int,
-                 value_regex: str | None = None):
+                 value_regex: str | None = None, kind: str = "numeric"):
         super().__init__(daemon=True, name=f"{self.proto}-{monitor_name}-{port}")
         self.monitor_id = monitor_id
         self.monitor_name = monitor_name
         self.port = port
         self.value_regex = value_regex
+        self.kind = kind
         # Named _stop_event (not _stop) so it can't shadow the private
         # Thread._stop() method that Python <= 3.12 calls from join()/is_alive().
         self._stop_event = threading.Event()
@@ -58,7 +59,7 @@ class _BaseListener(threading.Thread):
             return
         try:
             ingest_raw(self.monitor_id, self.monitor_name, text, src,
-                       regex=self.value_regex)
+                       regex=self.value_regex, kind=self.kind)
         except MalformedData:
             pass  # already logged
         except Exception:
@@ -217,14 +218,16 @@ class ListenerManager:
     def start_enabled(self) -> None:
         with session_scope() as s:
             for m in s.query(Monitor).filter(Monitor.enabled.is_(True)).all():
-                self.start_monitor(m.id, m.name, m.listener_type, m.port, m.value_regex)
+                self.start_monitor(m.id, m.name, m.listener_type, m.port, m.value_regex,
+                                   m.kind or "numeric")
 
     def start_monitor(self, monitor_id: int, name: str, listener_type: str,
-                      port: int | None, value_regex: str | None = None) -> None:
+                      port: int | None, value_regex: str | None = None,
+                      kind: str = "numeric") -> None:
         if listener_type not in ("tcp", "udp") or not port:
             return
         cls = TCPListener if listener_type == "tcp" else UDPListener
-        self._workers.spawn(monitor_id, lambda: cls(monitor_id, name, port, value_regex))
+        self._workers.spawn(monitor_id, lambda: cls(monitor_id, name, port, value_regex, kind))
 
     def stop_monitor(self, monitor_id: int) -> None:
         self._workers.stop(monitor_id)

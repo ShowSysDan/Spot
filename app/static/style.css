@@ -438,3 +438,17 @@ button.is-busy, .button.is-busy { cursor: progress; }
 .log-table .log-msg { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; word-break: break-word; }
 .log-table .nowrap { white-space: nowrap; }
 .badge.warnb { color: var(--warn); }
+
+/* Log monitors */
+.tile-value.tile-log .v { font-size: 1rem; font-weight: 500; line-height: 1.3; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.35rem 1rem; }
+.log-hist { height: 120px; }
+.log-table { width: 100%; }
+.log-table td.ts { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; width: 1%; }
+.log-table td.line { word-break: break-word; }
+.log-table tr.is-new td { animation: logflash 1.2s ease-out; }
+@keyframes logflash { from { background: rgba(88, 166, 255, 0.18); } to { background: transparent; } }
+.log-types .count { color: var(--muted); margin-left: 0.3rem; font-size: 0.85em; }
+.log-search { min-width: 16rem; }
+mark { background: rgba(227, 179, 65, 0.35); color: inherit; border-radius: 2px; }

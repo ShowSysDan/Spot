@@ -6,7 +6,17 @@
 {% include "_alert_banner.html" %}
 
 <dl class="meta">
+  {% if monitor.is_log %}
+  <dt>Records</dt><dd>a log <span class="muted">(text lines, not charted)</span></dd>
+  <dt>Forward to syslog</dt>
+  <dd>{% if monitor.syslog_forward %}
+        {% if forward_address %}<span class="ok">on</span> → <code>{{ forward_address }}</code>
+        {% else %}<span class="off">on, but no server is set</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
+        <span class="muted">as app <code>{{ monitor.syslog_app_name or ('qlab' if monitor.listener_type == 'qlab' else 'spot-log') }}</code></span>
+      {% else %}<span class="muted">off</span>{% endif %}</dd>
+  {% else %}
   <dt>Unit</dt><dd>{{ monitor.unit }}</dd>
+  {% endif %}
   {% if monitor.location %}<dt>Location</dt><dd>{{ monitor.location }}</dd>{% endif %}
   {% if monitor.category %}<dt>Category</dt><dd>{{ monitor.category }}</dd>{% endif %}
   <dt>Alerts</dt>
@@ -42,6 +52,16 @@
   <dt>Modbus register</dt>
   <dd>{{ monitor.modbus_register_address }} <span class="muted">({{ monitor.modbus_data_type or 'float32' }})</span></dd>
   {% endif %}
+  {% if monitor.listener_type == 'qlab' %}
+  <dt>QLab</dt>
+  <dd><code>{{ monitor.qlab_host }}:{{ monitor.qlab_port or 53000 }}</code>
+    {% if monitor.qlab_workspace %} · workspace <code>{{ monitor.qlab_workspace }}</code>{% endif %}
+    {% if monitor.qlab_passcode %} · passcode set{% endif %}
+    &nbsp;— <span id="qlab-state">{% if not monitor.enabled %}<span class="off">disabled</span>{% elif qlab_live and qlab_live.answering %}<span class="ok">QLab answering</span>{% elif qlab_live %}<span class="off">no answer yet</span>{% else %}<span class="off">not running</span>{% endif %}</span></dd>
+  <dt>Events</dt>
+  <dd>{% set chosen = (monitor.qlab_events or '').split(',') %}
+    {% for e in qlab_events if e.key in chosen %}{{ e.label }}{{ ', ' if not loop.last }}{% endfor %}</dd>
+  {% endif %}
   {% if monitor.listener_type == 'tempest' %}
   <dt>Tempest station</dt>
   <dd>
@@ -73,6 +93,7 @@
       </form>
     {% endif %}
   </dd>
+  {% if not monitor.is_log %}
   <dt>Value regex</dt>
   <dd>
     {% if monitor.value_regex %}<code>{{ monitor.value_regex }}</code>
@@ -86,11 +107,28 @@
       <span class="muted">full precision</span>
     {% endif %}
   </dd>
+  {% endif %}
   <dt>Auth token</dt><dd><code>{{ monitor.auth_token }}</code>
     <button type="button" class="link" data-copy="{{ monitor.auth_token }}">Copy</button></dd>
 </dl>
 
-{% if monitor.listener_type == 'tempest' %}
+{% if monitor.listener_type == 'qlab' %}
+<h2>QLab connection</h2>
+<div id="qlab-live">
+{% if qlab_live %}
+  <p class="muted">Sending to <code>{{ qlab_live.target }}</code> since {{ qlab_live.started_at }} ·
+    packets {{ qlab_live.packets }} · events stored {{ qlab_live.stored }} · ignored {{ qlab_live.ignored }}
+    {% if qlab_live.last_packet %} · last heard {{ qlab_live.last_packet }}{% endif %}
+    {% if qlab_live.last_reply and qlab_live.last_reply.status %} · last reply <code>{{ qlab_live.last_reply.status }}</code>{% endif %}</p>
+  {% if qlab_live.last_error %}<p class="off">{{ qlab_live.last_error }}</p>{% endif %}
+  {% if qlab_live.recent %}
+  <ul class="events">{% for r in qlab_live.recent %}<li><time>{{ r.ts }}</time> {{ r.line }}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">No events yet — press GO in QLab.</p>{% endif %}
+{% else %}
+  <p class="muted">The QLab client isn't running{% if not monitor.enabled %} (monitor disabled){% endif %}.</p>
+{% endif %}
+</div>
+{% elif monitor.listener_type == 'tempest' %}
 <p class="muted">
   This monitor records one value from the Tempest hub's UDP broadcasts — there's
   nothing to push. The
@@ -99,7 +137,18 @@
 </p>
 {% elif monitor.listener_type != 'modbus' %}
 <h2>Push examples</h2>
-<pre class="code">{% if monitor.listener_type == 'http' -%}
+<pre class="code">{% if monitor.is_log and monitor.listener_type == 'http' -%}
+# One log line (plain text, or JSON with "message" / "label")
+curl -X POST -H "Content-Type: text/plain" \
+  --data 'Door 3 forced open' \
+  {{ request.host_url }}api/ingest/{{ monitor.auth_token }}
+{%- elif monitor.is_log and monitor.listener_type == 'tcp' -%}
+# One log line per newline-terminated line
+printf 'Door 3 forced open\nDoor 3 closed\n' | nc {{ request.host.split(':')[0] }} {{ monitor.port }}
+{%- elif monitor.is_log -%}
+# One log line per datagram (or per line within one)
+printf 'Door 3 forced open' | nc -u -w1 {{ request.host.split(':')[0] }} {{ monitor.port }}
+{%- elif monitor.listener_type == 'http' -%}
 # Numeric reading
 curl -X POST -H "Content-Type: application/json" \
   -d '{"value": 92.3}' \
@@ -130,8 +179,8 @@ printf '92.3' | nc -u -w1 {{ request.host.split(':')[0] }} {{ monitor.port }}
 {% endif %}
 
 <div class="row">
-  <a class="button" href="{{ url_for('web.monitor_dashboard', mid=monitor.id) }}">Live dashboard</a>
-  <a class="button" href="{{ url_for('web.monitor_query', mid=monitor.id) }}">Query &amp; export</a>
+  <a class="button" href="{{ url_for('web.monitor_dashboard', mid=monitor.id) }}">{{ 'Log' if monitor.is_log else 'Live dashboard' }}</a>
+  {% if not monitor.is_log %}<a class="button" href="{{ url_for('web.monitor_query', mid=monitor.id) }}">Query &amp; export</a>{% endif %}
   <a class="button" href="{{ url_for('web.reports', ids=monitor.id) }}">Report</a>
   <a class="button" href="{{ url_for('web.monitor_edit', mid=monitor.id) }}">Edit</a>
   <form method="post" action="{{ url_for('web.monitor_toggle', mid=monitor.id) }}" class="inline">

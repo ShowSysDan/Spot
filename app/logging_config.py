@@ -97,10 +97,12 @@ CATEGORIES: tuple[Category, ...] = (
     Category("reports", "Show reports & webhooks",
              "Show report deliveries to callback URLs, alert webhook posts, and their failures.",
              ("spot.shows", "spot.notify"), "info"),
-    Category("inputs", "Listeners, Modbus & Tempest",
+    Category("inputs", "Listeners, Modbus, Tempest & QLab",
              "TCP/UDP and Tempest listeners starting, stopping or failing to bind; "
-             "Modbus polling errors; Tempest messages that could not be read.",
-             ("spot.listeners", "spot.modbus", "spot.tempest", "spot.portalloc"), "info"),
+             "Modbus polling errors; Tempest messages that could not be read; QLab "
+             "answering or not; log forwarding problems.",
+             ("spot.listeners", "spot.modbus", "spot.tempest", "spot.qlab",
+              "spot.logforward", "spot.portalloc"), "info"),
     Category("exports", "Exports",
              "CSV and PDF downloads (what and which range).",
              ("spot.data",), "info"),

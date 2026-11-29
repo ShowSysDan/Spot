@@ -25,7 +25,7 @@ def _allowlist():
         abort(403)
 
 
-def _resolve_monitor(token: str) -> tuple[int, str, str | None]:
+def _resolve_monitor(token: str) -> tuple[int, str, str | None, str]:
     with session_scope() as s:
         m = s.query(Monitor).filter(
             Monitor.auth_token == token,
@@ -33,13 +33,13 @@ def _resolve_monitor(token: str) -> tuple[int, str, str | None]:
         ).one_or_none()
         if not m:
             abort(404, description="unknown or disabled monitor")
-        return m.id, m.name, m.value_regex
+        return m.id, m.name, m.value_regex, m.kind or "numeric"
 
 
 @bp.route("/ingest/<token>", methods=["POST"])
 def ingest(token: str):
     """Ingest a single reading or event for the monitor identified by token."""
-    monitor_id, monitor_name, regex = _resolve_monitor(token)
+    monitor_id, monitor_name, regex, kind = _resolve_monitor(token)
 
     ts: datetime | None = None
     value: float | None = None
@@ -59,7 +59,13 @@ def ingest(token: str):
         else:
             fields = None
             raw_text = request.get_data(as_text=True)
-        if fields is not None:
+        if fields is not None and kind == "log":
+            # A log monitor keeps text only: "label" or "message", never a value.
+            msg = fields.get("label", fields.get("message"))
+            label = str(msg).strip() if msg is not None else None
+            if fields.get("ts"):
+                ts = parse_iso_ts(str(fields["ts"]))
+        elif fields is not None:
             if fields.get("value") is not None:
                 value = float(fields["value"])
             if fields.get("label") is not None:
@@ -73,7 +79,7 @@ def ingest(token: str):
     try:
         if raw_text is not None:
             rid = ingest_raw(monitor_id, monitor_name, raw_text, f"http:{src}",
-                             regex=regex)
+                             regex=regex, kind=kind)
         else:
             if value is None and not label:
                 raise MalformedData("must provide value or label")
@@ -87,7 +93,7 @@ def ingest(token: str):
 @bp.route("/event/<token>", methods=["POST"])
 def event(token: str):
     """Convenience endpoint: post a label-only event marker."""
-    monitor_id, monitor_name, _ = _resolve_monitor(token)
+    monitor_id, monitor_name, _, _ = _resolve_monitor(token)
     ctype = (request.content_type or "").lower()
     if "application/json" in ctype:
         data = request.get_json(silent=True)
