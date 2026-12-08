@@ -228,6 +228,9 @@ The syslog settings and per-category levels can also be changed live on
 | `SPOT_ALERT_INTERVAL_SECONDS` | How often alerts are evaluated (default `15`, min `5`) |
 | `SPOT_CALLBACK_ALLOW` | Optional. Hosts / CIDR ranges show-report callbacks may go to, e.g. `321theater.internal,10.20.0.0/16`; blank = any except link-local / reserved |
 | `SPOT_ALLOWED_HOSTS` | Optional. Host names / IPs the web UI and APIs answer to (as typed in the address bar, without port), e.g. `spot.internal,10.20.1.5`; blank = any. See [Security notes](#security-notes) |
+| `SPOT_AUTH_DB_SCHEMA` | Family sign-in: schema of the shared `users` / `app_sessions` tables in the same database, normally `shared`; blank = no sign-in. Added to an existing `.env` automatically by 1.17.0. See [Sign-in](#sign-in) |
+| `SESSION_COOKIE_SECURE` | Optional (family-wide name). `1` = sign-in cookie only over HTTPS |
+| `SESSION_COOKIE_DOMAIN` | Optional (family-wide name). Cookie domain, only to share sign-in across sub-domains |
 
 ### 6. Smoke-test (foreground)
 
@@ -321,7 +324,13 @@ sudo systemctl restart spot
 
 That's all an upgrade needs. On start, Spot creates any new tables and adds
 any new columns itself (existing data is never touched), and new settings
-all have defaults, so `.env` needs no changes. Re-run
+all have defaults. A setting that a version wants set in an existing
+install is **appended to `.env` by Spot itself** at start-up, with a comment
+explaining it: append-only (no existing line is changed, a key already in
+the file or in the service environment is left alone, even when blank), the
+file keeps its owner and permissions, and the log (Security category, so
+also syslog) says what was added. 1.17.0 appends `SPOT_AUTH_DB_SCHEMA=shared`,
+which turns sign-in on. Re-run
 `.venv/bin/pip install -r requirements.txt` only when `requirements.txt`
 changed in the pull (`git diff HEAD@{1} -- requirements.txt` shows it), and
 `sudo ./scripts/install-service.sh` only when `spot.service` changed. The
@@ -359,6 +368,7 @@ migration.
 | `/modbus`, `/modbus/new`, `/modbus/<id>` | Setup → Modbus devices | Polled Modbus TCP sensors |
 | `/tempest`, `/tempest/new`, `/tempest/<id>` | Setup → Tempest weather stations | Tempest hubs heard over UDP; live view of what each is sending |
 | `/storage` | Setup → Storage | Database size and rows per monitor |
+| `/login`, `/logout` | your name, *Sign out* | Family sign-in (only while `SPOT_AUTH_DB_SCHEMA` is set) |
 | `/api/v1/…` | — | External API, see [docs/API.md](docs/API.md) |
 | `/api/ingest/<token>`, `/api/event/<token>` | — | Push readings / events in (see *Push data* below) |
 | `/data/…` | — | Internal JSON used by the pages (listed under *Query & export*); not a stable contract |
@@ -1066,7 +1076,7 @@ end with `[src=<client IP>]`, so UI changes and API calls are attributable.
 |----------|---------|------|
 | Alerts | info | alert raised (warning) / recovered (info); webhook failures |
 | API requests | info | one line per `/api/v1` call: method, path, status, time, size, API key name, source IP (4xx as warning, 5xx as error); shows created / changed / deleted via the API |
-| Security | info | rejected or disabled API keys, refused cross-site form posts, ingest from outside `SPOT_INGEST_ALLOW` |
+| Security | info | sign-ins, sign-outs, failed / refused / rate-limited sign-ins, pages refused to read-only users or non-administrators, sign-in unavailable (see [Sign-in](#sign-in)); rejected or disabled API keys, refused cross-site form posts, ingest from outside `SPOT_INGEST_ALLOW`, settings appended to `.env` at start-up |
 | Data ingest | warning | malformed payloads; at *Debug* every accepted reading (busy!) |
 | Changes in the web UI | info | monitors, shows, Modbus devices, Tempest stations, API keys, acknowledgements and settings created / changed / deleted |
 | Show reports & webhooks | info | show report deliveries to callback URLs and their retries |
@@ -1126,14 +1136,76 @@ Browser ──► Flask (web UI, /api/ingest, /api/event, /data/...)
 
 ---
 
+## Sign-in
+
+With `SPOT_AUTH_DB_SCHEMA` set (normally `shared`, and the default after the
+1.17.0 update), the web UI asks for the **same account as 321Theater and the
+other family apps** (QSYSRadio, Leash, ...). Accounts are managed in
+321Theater; Spot never changes them.
+
+- **Shared sessions.** The `session` cookie holds only a random id; the
+  session is a row in `shared.app_sessions` (12 hours, extended as you use
+  Spot). Signing in to any family app on the same host signs you in to Spot
+  without a second sign-in; **Sign out** deletes the row and signs you out of
+  all of them. A new id is issued at every sign-in, and an id Spot doesn't
+  know is never adopted.
+- **Spot's own verdict.** Spot re-reads the account (at most every 5
+  minutes) and never trusts permission flags another app put in the session.
+  An account without Spot access gets "Your account does not have access to
+  Spot" and stays signed in to the other apps.
+- **Where it lives.** The tables are in the database Spot already uses
+  (`SPOT_DB_*`), in the schema `SPOT_AUTH_DB_SCHEMA`. 321Theater creates
+  them; Spot runs no DDL there. Spot's role needs:
+
+  ```sql
+  GRANT USAGE ON SCHEMA shared TO spot_user;
+  GRANT SELECT ON shared.users TO spot_user;
+  GRANT SELECT, INSERT, UPDATE, DELETE ON shared.app_sessions TO spot_user;
+  ```
+
+  If something is missing, the log names the exact GRANT and sign-in
+  answers 503. Spot **fails closed**: while the shared tables or the
+  database can't be reached, nobody gets into the protected pages.
+- **Turning it off.** `SPOT_AUTH_DB_SCHEMA=` (blank) in `.env` and restart:
+  the UI is login-less again, exactly as before 1.17.0.
+
+| Who | Can |
+|-----|-----|
+| Anyone, no sign-in | Ingest (`/api/ingest/<token>`, `/api/event/<token>`, TCP / UDP / Modbus / Tempest / QLab listeners); the external API `/api/v1` (API keys); static files; the **signage pages**: wall display `/wall` and monitor live dashboards `/monitors/<id>/dashboard`, plus the read-only JSON they poll (`/data/latest`, `/data/monitor/<id>/recent`, `/latest`, `/log`). Signage players can't sign in, so these stay public: anyone who can reach Spot can watch live values there. |
+| Read-only account (`is_readonly`) | Look at every other page, chart, report and export; no changes (every form post answers 403). |
+| User (`is_app_user`) | Also operate: enable / disable monitors, Modbus devices and Tempest stations, poll now, acknowledge alerts, enable / disable / test alert actions, create / edit / deliver / delete shows. |
+| Administrator (`is_app_admin` or role `admin`) | Also Setup: API keys, Logging & syslog, Units, Storage, webhook test; create / edit / delete monitors, Modbus devices, Tempest stations and alert actions; purge or clear a monitor's data. Only administrators see *Setup* and *+ New monitor* in the menu. |
+
+Accounts that must change their password are sent to 321Theater first.
+Sign-in attempts are limited to 15 per minute per IP. Pages answer 302 to
+`/login?next=…`; the JSON behind them answers 401 `{"error": "sign in required"}`.
+The access list is `app/routes/auth.py` (`PUBLIC_ENDPOINTS`, `ADMIN_ENDPOINTS`).
+
+**Sign-in events** go to the **Security** log category (`spot.security`),
+so they reach syslog with everything else:
+
+| Line | Level | When |
+|------|-------|------|
+| `login ok user=<name> ip=<ip>` | info | signed in |
+| `login failed user=<name> ip=<ip>` | warning | wrong password or unknown user (never the password) |
+| `login refused user=<name> ip=<ip> reason=<text>` | warning | right password, but no Spot access or a password change is pending |
+| `login rate-limited ip=<ip>` | warning | more than 15 attempts in a minute |
+| `logout user=<name> ip=<ip>` | info | signed out |
+| `access refused user=<name> ip=<ip> <METHOD> <path> reason=<no access / administrators only / read-only account>` | warning | a signed-in user asked for something they may not do |
+| `refused cross-site login POST ip=<ip>`, `refused cross-site logout ip=<ip>` | warning | another site tried to sign someone in or out |
+| `sign-in will not work: <GRANT …>` / `sign-in unavailable: <error>` | error | shared tables missing / not granted, or the database is unreachable |
+| `sign-in on: users and sessions in schema "shared"` | info | start-up |
+| `added SPOT_AUTH_DB_SCHEMA=shared to <path>/.env …` | warning | start-up, a new setting was appended to `.env` |
+
 ## Security notes
 
-Spot's web UI has **no login**: anyone who can reach the web port can
-change monitors, alert actions, Modbus devices and settings. Run it on a
-trusted network (or behind a reverse proxy that adds authentication) and
-firewall the web port and the listener ports to the hosts that need them.
-Within that model Spot defends against what a *browser* or a *network
-sender* can do:
+With sign-in off (`SPOT_AUTH_DB_SCHEMA` blank) Spot's web UI has **no
+login**: anyone who can reach the web port can change monitors, alert
+actions, Modbus devices and settings. With sign-in on, see
+[Sign-in](#sign-in); the signage pages stay public either way. Run it on a
+trusted network and firewall the web port and the listener ports to the
+hosts that need them. Within that model Spot defends against what a
+*browser* or a *network sender* can do:
 
 - **Cross-site requests** — form posts whose `Origin` / `Referer` names
   another site, or that the browser marks `Sec-Fetch-Site: cross-site`, are
@@ -1155,7 +1227,8 @@ sender* can do:
   time-checked.
 - **Secrets** — API keys are stored as SHA-256 hashes. If
   `SPOT_SECRET_KEY` is blank or a placeholder, Spot uses a random key per
-  run (it only signs flash messages) and logs a warning.
+  run (it only signs flash messages, and only while sign-in is off) and
+  logs a warning.
 
 Things to keep in mind: a monitor's *value regex* is run on every incoming
 message, so only use simple patterns (input is capped at 8 KiB per message);

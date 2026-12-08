@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} — Spot{% endblock %}
+{% block content %}
+<div class="login-card">
+  <h1>{{ title }}</h1>
+  <p>{{ message }}</p>
+  <p>
+    {% if spot_user and not spot_user.deny %}<a href="{{ url_for('web.index') }}">Back to Spot</a>
+    {% elif not spot_user %}<a href="{{ url_for('auth.login') }}">Sign in</a>{% endif %}
+  </p>
+</div>
+{% endblock %}

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from dotenv import load_dotenv
+
+from . import envfile
 
 
 def _csv(raw: str) -> tuple[str, ...]:
@@ -50,10 +53,14 @@ class Config:
     # rebinding, where a web page on another site gets a browser to talk to
     # Spot under that site's own name.
     allowed_hosts: tuple[str, ...] = ()
+    # Family sign-in: schema of the shared users / app_sessions tables in
+    # this same database (normally "shared"). Blank = no login.
+    auth_db_schema: str = ""
 
     @classmethod
     def from_env(cls) -> "Config":
-        load_dotenv()
+        envfile.add_missing_keys()  # settings new in this version, before .env is read
+        load_dotenv(envfile.ENV_PATH if envfile.ENV_PATH.is_file() else None)
         allow_raw = os.getenv("SPOT_INGEST_ALLOW", "").strip()
         allow = _csv(allow_raw)
         default_ret_raw = os.getenv("SPOT_DEFAULT_RETENTION_DAYS", "").strip()
@@ -64,6 +71,12 @@ class Config:
         # The schema name is quoted into DDL ("…"); refuse what would break out.
         if not schema or '"' in schema or "\x00" in schema or len(schema) > 63:
             raise ValueError("SPOT_DB_SCHEMA must be 1-63 characters with no double quote")
+        auth_schema = os.getenv("SPOT_AUTH_DB_SCHEMA", "").strip()
+        if auth_schema and not re.match(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$", auth_schema):
+            raise ValueError("SPOT_AUTH_DB_SCHEMA must be blank or a schema name "
+                             "(letters, digits and _, not starting with a digit)")
+        if auth_schema and auth_schema == schema:
+            raise ValueError("SPOT_AUTH_DB_SCHEMA must not be Spot's own schema (SPOT_DB_SCHEMA)")
         return cls(
             db_host=os.getenv("SPOT_DB_HOST", "127.0.0.1"),
             db_port=int(os.getenv("SPOT_DB_PORT", "5432")),
@@ -88,6 +101,7 @@ class Config:
             syslog_protocol=(os.getenv("SPOT_SYSLOG_PROTOCOL", "udp").strip().lower() or "udp"),
             syslog_tag=(os.getenv("SPOT_SYSLOG_APP_NAME", "spot").strip() or "spot"),
             allowed_hosts=tuple(h.lower() for h in _csv(os.getenv("SPOT_ALLOWED_HOSTS", ""))),
+            auth_db_schema=auth_schema,
         )
 
     @property

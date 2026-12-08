@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import secrets
 
 from flask import Flask, jsonify, request
 from flask.json.provider import DefaultJSONProvider
 from werkzeug.exceptions import HTTPException
 
-from . import glossary, units
+from . import envfile, glossary, units
 from .alerts import AlertEngine, open_alert_count
 from .config import Config
 from .shows import ShowReporter
@@ -69,8 +70,9 @@ def create_app(config: Config | None = None) -> Flask:
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     secret_weak = cfg.secret_key.strip() in _PLACEHOLDER_SECRETS
-    # The session cookie only carries flash messages, so a per-process key
-    # is harmless (a restart just drops any unread message).
+    # The signed session cookie only carries flash messages, so a per-process
+    # key is harmless (a restart just drops any unread message). With sign-in
+    # on, sessions live in the shared database table instead (see auth.py).
     app.secret_key = secrets.token_hex(32) if secret_weak else cfg.secret_key
 
     configure_logging(cfg)
@@ -82,6 +84,13 @@ def create_app(config: Config | None = None) -> Flask:
     init_engine(cfg)
     init_schema(cfg)
     load_stored_settings(cfg)  # logging settings saved on Setup → Logging win over .env
+    # After the stored logging settings, so these lines reach the syslog in use.
+    for key in envfile.added:
+        logging.getLogger("spot.security").warning(
+            "added %s=%s to %s (new setting in v%s; edit it there to change it)",
+            key, os.environ.get(key, ""), envfile.ENV_PATH, __version__)
+    for problem in envfile.problems:
+        logging.getLogger("spot.security").error("%s", problem)
     units.load()  # which units are sound levels (Setup → Units)
 
     manager = ListenerManager(cfg)
@@ -118,7 +127,7 @@ def create_app(config: Config | None = None) -> Flask:
     @app.before_request
     def _check_host():
         """Optional SPOT_ALLOWED_HOSTS: refuse requests addressed to any other
-        name (stops DNS-rebinding pages from driving the login-less UI)."""
+        name (stops DNS-rebinding pages from driving the web UI)."""
         if not cfg.allowed_hosts:
             return None
         host = request.host.lower()
@@ -169,7 +178,12 @@ def create_app(config: Config | None = None) -> Flask:
                 "stat_legend": glossary.legend,
                 "is_sound_unit": units.is_sound_unit,
                 "acoustic_stats": glossary.ACOUSTIC,
-                "db_note": glossary.DB_NOTE}
+                "db_note": glossary.DB_NOTE,
+                "spot_auth": False, "spot_user": None}  # replaced while sign-in is on
+
+    if cfg.auth_db_schema:
+        from .routes.auth import install as install_auth
+        install_auth(app, cfg.auth_db_schema)
 
     manager.start_enabled()
     modbus.start_enabled()

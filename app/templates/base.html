@@ -46,8 +46,14 @@
       <span class="brand-name">Spot</span>
       <span class="brand-tag">Data acquisition, down to the last spot.</span>
     </a>
+    {% block nav %}
     {% set ep = request.endpoint or '' %}
+    {# Sign-in on: visitors and accounts without access see no links; Setup and
+       "+ New monitor" only for administrators. #}
+    {% set full_nav = not spot_auth or (spot_user and not spot_user.deny) %}
+    {% set is_admin = not spot_auth or (spot_user and spot_user.is_admin) %}
     <nav>
+      {% if full_nav %}
       <a href="{{ url_for('web.index') }}"
          class="{{ 'active' if ep == 'web.index' or (ep.startswith('web.monitor_') and ep != 'web.monitor_new') }}">Monitors</a>
       <a href="{{ url_for('web.shows') }}"
@@ -56,13 +62,27 @@
          class="{{ 'active' if ep == 'web.reports' }}" title="Compare monitors and export PDF / CSV reports">Reports</a>
       <a href="{{ url_for('web.alerts') }}" class="{{ 'active' if ep and ep.startswith('web.alert') }}">Alerts{%
         if spot_alert_count %} <span class="nav-badge" title="{{ spot_alert_count }} active, unacknowledged">{{ spot_alert_count }}</span>{% endif %}</a>
+      {% if is_admin %}
       <a href="{{ url_for('web.setup') }}"
          class="{{ 'active' if ep.startswith('web.setup') or ep.startswith('web.logging') or ep.startswith('web.api_key') or ep.startswith('web.modbus_') or ep.startswith('web.tempest_') or ep.startswith('web.units') or ep == 'web.storage' }}">Setup</a>
       <a href="{{ url_for('web.monitor_new') }}" class="nav-cta {{ 'active' if ep == 'web.monitor_new' }}">+ New monitor</a>
+      {% endif %}
+      {% endif %}
+      {% if spot_auth %}
+        {% if spot_user %}
+      <span class="nav-user" title="Signed in as {{ spot_user.username }}">{{ spot_user.display_name }}</span>
+      <form method="post" action="{{ url_for('auth.logout') }}" class="inline">
+        <button type="submit" class="link nav-signout">Sign out</button>
+      </form>
+        {% elif ep != 'auth.login' %}
+      <a href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}">Sign in</a>
+        {% endif %}
+      {% endif %}
       <button type="button" class="theme-toggle" id="theme-toggle" title="Switch light / dark theme" aria-label="Switch light or dark theme">
         <span class="when-dark">☀</span><span class="when-light">☾</span>
       </button>
     </nav>
+    {% endblock %}
   </header>
   <main>
     {% with messages = get_flashed_messages(with_categories=true) %}
