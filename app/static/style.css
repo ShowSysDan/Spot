@@ -55,6 +55,13 @@ code { background: var(--code-bg); color: #e6e8eb; padding: 0.05rem 0.3rem; bord
 .topbar nav a.nav-cta { border: 1px solid var(--accent); color: var(--accent); margin-left: 0.4rem; }
 .topbar nav a.nav-cta:hover, .topbar nav a.nav-cta.active { background: var(--accent); color: var(--accent-fg); box-shadow: none; }
 @media (max-width: 860px) { .brand-tag { display: none; } }
+/* Sign-in (only while SPOT_AUTH_DB_SCHEMA is set). */
+.topbar nav .nav-user { color: var(--muted); padding: 0.35rem 0.2rem 0.35rem 0.7rem; font-size: 0.9rem; }
+.topbar nav .nav-signout { padding: 0.35rem 0.5rem; }
+.login-card { max-width: 380px; margin: 3rem auto; background: var(--card); border: 1px solid var(--border);
+  border-radius: 8px; padding: 1.6rem 1.8rem; }
+.login-card h1 { font-size: 1.4rem; }
+.login-card .form button { justify-self: start; }
 
 main { padding: 1.4rem; max-width: 1200px; margin: 0 auto; }
 footer { text-align: center; color: var(--muted); padding: 1rem; }
@@ -84,7 +91,7 @@ button.link.danger { color: var(--danger); }
 
 .form { display: grid; gap: 0.9rem; max-width: 720px; }
 .form label { display: grid; gap: 0.3rem; color: var(--fg); }
-.form input[type=text], .form input[type=number], .form input[type=datetime-local], .form select, .form textarea {
+.form input[type=text], .form input[type=password], .form input[type=number], .form input[type=datetime-local], .form select, .form textarea {
   padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: 4px;
   background: var(--card-2); color: var(--fg); font: inherit;
 }

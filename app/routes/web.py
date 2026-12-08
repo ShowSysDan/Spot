@@ -70,7 +70,7 @@ export_log = logging.getLogger("spot.data")
 
 @bp.before_request
 def _same_origin_posts():
-    """Cross-site request forgery guard for the (login-less) web UI.
+    """Cross-site request forgery guard for the web UI (with or without sign-in).
 
     Browsers attach Origin (or at least Referer) to form POSTs. A POST whose
     Origin/Referer names another site is refused, so a page elsewhere can't

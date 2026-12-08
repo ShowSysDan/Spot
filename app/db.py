@@ -23,6 +23,8 @@ def init_engine(cfg: Config) -> Engine:
         pool_pre_ping=True,
         pool_size=5,
         max_overflow=10,
+        pool_timeout=10,
+        connect_args={"connect_timeout": 5},
         future=True,
     )
 

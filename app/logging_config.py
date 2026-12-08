@@ -84,8 +84,10 @@ CATEGORIES: tuple[Category, ...] = (
              "source IP — plus shows created, changed or deleted through the API.",
              ("spot.api.access", "spot.api.v1"), "info"),
     Category("security", "Security",
-             "Rejected or disabled API keys, refused cross-site form posts, ingest from "
-             "addresses outside SPOT_INGEST_ALLOW.",
+             "Sign-ins and sign-outs, failed or refused sign-ins, pages refused to "
+             "read-only users or non-administrators, sign-in unavailable, rejected or "
+             "disabled API keys, refused cross-site form posts, ingest from addresses "
+             "outside SPOT_INGEST_ALLOW, settings added to .env by an update.",
              ("spot.security",), "info"),
     Category("ingest", "Data ingest",
              "Malformed payloads at warning. At debug, every accepted reading (very busy).",

@@ -3,6 +3,56 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.17.0 — 2026-12-08
+
+**Upgrade: `git pull` and restart, as usual — but note that sign-in is ON
+after this update.** At start-up Spot adds `SPOT_AUTH_DB_SCHEMA=shared` to
+your existing `.env` (appended with a comment; nothing else in the file is
+changed, and it is left alone if the key is already there) and logs that it
+did. From then on the web UI asks for the same user name and password as
+321Theater. To keep the old login-less UI, set `SPOT_AUTH_DB_SCHEMA=` (blank)
+in `.env` and restart. Sign-in needs the `shared.users` and
+`shared.app_sessions` tables (321Theater creates them) in the database Spot
+already uses, with SELECT on `users` and SELECT/INSERT/UPDATE/DELETE on
+`app_sessions` granted to Spot's role; if they are missing, the log names the
+GRANT to run and pages answer 503 (Spot fails closed). No new Python
+packages; no change to Spot's own tables.
+
+### Added
+- **Family sign-in.** Spot shares accounts and sessions with 321Theater,
+  QSYSRadio, Leash and the other apps: signing in to any of them on the same
+  host signs you in here, and *Sign out* signs you out of all of them.
+  Sessions live in `shared.app_sessions` (the `session` cookie holds only a
+  random id); users are read from `shared.users` and never changed. Spot
+  keeps its own permission verdict and re-reads the account every 5 minutes,
+  so a session made by another app never gives more rights here.
+- **Who may do what.** Everyone with access (`is_app_user`, `is_app_admin` or
+  role `admin`) can view everything; read-only accounts can't change
+  anything; normal users can operate (enable / disable monitors and devices,
+  acknowledge alerts, shows, poll now, test alert actions); administrators
+  (`is_app_admin` or role `admin`) also get Setup (API keys, logging, units,
+  storage, webhook test) and can create, edit or delete monitors, Modbus
+  devices, Tempest stations and alert actions, and purge or clear data.
+- Sign-in page in Spot's look, the signed-in name and *Sign out* in the menu,
+  15 attempts per minute per IP, and sign-in events (success, failure,
+  refusals, sign-out, rate limiting, sign-in unavailable, pages refused to
+  read-only users or non-administrators) in the **Security** log category,
+  which goes to syslog.
+- Spot adds settings that are new in a version to an existing `.env` at
+  start-up (append-only, keeps the file's permissions), so updates stay
+  `git pull` + restart.
+
+### Unchanged (still no sign-in needed)
+- Ingest (`/api/ingest/<token>`, `/api/event/<token>`, TCP / UDP / Modbus /
+  Tempest / QLab listeners), the external API `/api/v1` (API keys), static
+  files, and the signage pages: the **wall display** (`/wall`) and **monitor
+  live dashboards** (`/monitors/<id>/dashboard`) plus the read-only data they
+  poll. Signage players can't sign in, so those pages stay public.
+
+### Changed
+- Database connections now give up after 5 s (`connect_timeout`) and a
+  request waits at most 10 s for a free pooled connection.
+
 ## 1.16.0 — 2026-11-29
 
 **No action needed to upgrade**: new columns on `monitors` are added
