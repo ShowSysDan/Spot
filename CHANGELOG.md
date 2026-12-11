@@ -14,6 +14,12 @@ No new packages, no database change: `git pull` and restart.
   used to be dropped without a trace. A *Ping QLab* button sends `/version`
   and `/workspaces` to test the round trip. The passcode is masked.
 
+### Fixed
+- **QLab monitors never received anything.** QLab sends UDP replies and
+  show control events to port 53001 on the client's machine, not back to the
+  port the client sent from, so they never reached Spot's socket. Spot now
+  sends `/udpReplyPort <its port>` first on every keep-alive cycle.
+
 ## 1.17.0 — 2026-12-08
 
 **Upgrade: `git pull` and restart, as usual — but note that sign-in is ON

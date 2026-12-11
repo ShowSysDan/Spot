@@ -3,8 +3,11 @@
 QLab 5 reports what happens in a workspace (GO, cues starting and stopping,
 panics…) to any OSC client that asks with /listen. Over UDP it forgets a
 client after 61 s of silence, so Spot re-sends /udpKeepAlive and /listen
-every KEEPALIVE_SECONDS from the same socket it receives on (QLab replies to
-the sender's address and port).
+every KEEPALIVE_SECONDS from the same socket it receives on.
+
+QLab sends UDP replies (and show control broadcasts) to the sender's address
+but on port 53001 by default, not back to the source port. So every cycle
+starts with /udpReplyPort <our port>, which points them at Spot's socket.
 
 One QLabClient thread per enabled monitor with listener_type "qlab". Each
 event becomes a label-only reading, e.g. "GO 24 · intro music (Audio)".
@@ -286,6 +289,10 @@ class QLabClient(threading.Thread):
 
     def _subscribe(self, first: bool) -> None:
         prefix = f"/workspace/{self.workspace}" if self.workspace else ""
+        # First, so the replies to everything after it reach this socket.
+        # Sent every cycle: QLab forgets it when restarted.
+        if self.local_port:
+            self._send("/udpReplyPort", int(self.local_port))
         if self.passcode:
             self._send(f"{prefix}/connect", self.passcode)
         self._send("/udpKeepAlive", True)
