@@ -388,6 +388,33 @@ def monitor_qlab_live(mid: int):
     return jsonify(_qlab_live(mid) or {"alive": False})
 
 
+@bp.route("/monitors/<int:mid>/qlab/traffic.json")
+def monitor_qlab_traffic(mid: int):
+    """Raw OSC sent to / received from QLab since ?after=<seq>; polled by the OSC view."""
+    with session_scope() as s:
+        get_monitor_or_404(s, mid)
+    try:
+        after = max(0, int(request.args.get("after", "0")))
+    except ValueError:
+        after = 0
+    t = _qlab().traffic(mid, after)
+    if t is None:
+        return jsonify({"alive": False})
+    for r in t["rows"]:
+        r["at"] = format_local(r["at"], "%H:%M:%S") + f".{r['at'].microsecond // 1000:03d}"
+    t["alive"] = True
+    return jsonify(t)
+
+
+@bp.route("/monitors/<int:mid>/qlab/ping", methods=["POST"])
+def monitor_qlab_ping(mid: int):
+    """Send /version and /workspaces to QLab; the answers appear in the OSC view."""
+    with session_scope() as s:
+        get_monitor_or_404(s, mid)
+    ok = _qlab().probe(mid)
+    return jsonify({"ok": ok}), (200 if ok else 409)
+
+
 @bp.route("/monitors/<int:mid>/dashboard")
 def monitor_dashboard(mid: int):
     with session_scope() as s:
