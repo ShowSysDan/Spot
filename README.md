@@ -960,6 +960,9 @@ and OSC port (53000), and tick the events to record. In QLab, turn on OSC
 access under *Workspace Settings → Network* (and give Spot the passcode if
 the workspace has one). Spot then, every 20 seconds, from one UDP socket:
 
+- sends `/udpReplyPort <port>` first. QLab sends UDP replies and events to
+  port 53001 on the client's machine by default, not to the port the client
+  sent from. This message points them at the port Spot is listening on;
 - sends `/udpKeepAlive true` (QLab forgets UDP clients after 61 s of silence)
   and `/listen` (or `/listen/<event>` for each ticked event) — which also
   re-subscribes after QLab or the workspace is reopened;
@@ -975,7 +978,8 @@ field is only needed when more than one workspace is open; blank means the
 front workspace. The monitor page shows whether QLab is answering, packet
 and event counts, the last reply status (e.g. `denied` = wrong passcode) and
 the latest events. Spot receives on an ephemeral UDP port, as a reply to its
-own packets, so no inbound firewall rule is needed.
+own packets (after `/udpReplyPort`), so no inbound firewall rule is needed
+on Spot's server unless its firewall blocks replies to UDP it sent.
 
 **OSC traffic view.** Under *OSC traffic* the QLab monitor page lists, live,
 every OSC message Spot sends (→) and receives (←), with time, peer address
@@ -984,8 +988,9 @@ and arguments (the passcode is masked). *Ping QLab* sends `/version` and
 the configured QLab host are listed in red as *ignored*. When nothing comes
 back:
 
-- only → rows: QLab isn't answering. Check that OSC is on in the workspace,
-  the port is right (53000) and no firewall on the Mac blocks UDP from Spot.
+- only → rows: QLab isn't answering, or its answers go elsewhere. Check that
+  the `/udpReplyPort` row is there. Check that OSC is on in the workspace,
+  the port is right (53000), and no firewall on the Mac blocks UDP from Spot.
   A working `ping` only proves the host is up; it doesn't show UDP reaching QLab;
 - ← `/reply/...` with `"status":"denied"`: OSC access is on but the
   passcode (or the no-passcode permissions) doesn't allow it;
