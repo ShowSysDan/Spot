@@ -128,6 +128,83 @@
   <p class="muted">The QLab client isn't running{% if not monitor.enabled %} (monitor disabled){% endif %}.</p>
 {% endif %}
 </div>
+
+<h2 id="osc">OSC traffic</h2>
+<p class="muted">Every OSC message Spot sends to QLab (<span class="osc-out">→</span>) and every one
+  it receives (<span class="osc-in">←</span>), live. Replies from an address Spot doesn't expect
+  are shown as <span class="osc-drop">✕ ignored</span>.
+  {% if qlab_live %}Spot sends from UDP port <code>{{ qlab_live.local_port }}</code>
+  to <code>{{ qlab_live.target_ip or qlab_live.target }}</code>.{% endif %}</p>
+<div class="row osc-tools">
+  <button type="button" class="button" id="osc-ping">Ping QLab</button>
+  <button type="button" class="button" id="osc-pause">Pause</button>
+  <button type="button" class="button" id="osc-clear">Clear view</button>
+  <label><input type="checkbox" id="osc-hide-keepalive"> Hide keep-alive / listen</label>
+  <span class="muted" id="osc-summary"></span>
+</div>
+<div class="osc-wrap">
+<table class="grid osc" id="osc-table">
+  <thead><tr><th>Time</th><th></th><th>Peer</th><th>Address</th><th>Arguments</th></tr></thead>
+  <tbody><tr class="osc-empty"><td colspan="5" class="muted">Waiting for traffic…</td></tr></tbody>
+</table>
+</div>
+<script>
+(function () {
+  const url = {{ url_for('web.monitor_qlab_traffic', mid=monitor.id)|tojson }};
+  const pingUrl = {{ url_for('web.monitor_qlab_ping', mid=monitor.id)|tojson }};
+  const body = document.querySelector('#osc-table tbody');
+  const summary = document.getElementById('osc-summary');
+  const hideKeep = document.getElementById('osc-hide-keepalive');
+  const KEEP = /\/(udpKeepAlive|listen(\/.*)?|eventFormat|connect)$/;
+  const ARROW = { out: '→', in: '←', drop: '✕' };
+  const MAX_ROWS = 300;
+  let after = 0;
+
+  function noise(r) {
+    return KEEP.test(r.address.replace(/^\/reply/, '').replace(/^\/workspace\/[^/]+/, ''));
+  }
+  function addRow(r) {
+    const empty = body.querySelector('.osc-empty');
+    if (empty) empty.remove();
+    const tr = document.createElement('tr');
+    tr.className = `osc-${r.dir}` + (noise(r) ? ' osc-noise' : '');
+    const cells = [r.at, ARROW[r.dir] || r.dir, r.peer, r.address,
+                   r.args + (r.note ? `  — ${r.note}` : '')];
+    for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }
+    body.insertBefore(tr, body.firstChild);
+    while (body.rows.length > MAX_ROWS) body.deleteRow(body.rows.length - 1);
+  }
+  async function tick() {
+    const res = await fetch(`${url}?after=${after}`, { headers: { Accept: 'application/json' } });
+    if (!res.ok) return;
+    const d = await res.json();
+    if (!d.alive) { summary.textContent = 'QLab client not running.'; return; }
+    if (d.seq < after) after = 0;  // client restarted (settings saved): start over
+    for (const r of d.rows) addRow(r);
+    after = d.seq;
+    summary.textContent = `sent ${d.sent} · received ${d.packets} · ignored ${d.ignored}` +
+      ` · local port ${d.local_port ?? '—'} → ${d.target_ip || d.target}`;
+  }
+  const poll = Spot.poller(tick, 1500);
+
+  hideKeep.addEventListener('change', () => body.classList.toggle('osc-hide-noise', hideKeep.checked));
+  document.getElementById('osc-clear').addEventListener('click', () => {
+    body.innerHTML = '<tr class="osc-empty"><td colspan="5" class="muted">Cleared — waiting for traffic…</td></tr>';
+  });
+  const pauseBtn = document.getElementById('osc-pause');
+  pauseBtn.addEventListener('click', () => {
+    if (poll.paused) { poll.resume(); pauseBtn.textContent = 'Pause'; }
+    else { poll.pause(); pauseBtn.textContent = 'Resume'; }
+  });
+  document.getElementById('osc-ping').addEventListener('click', async () => {
+    const res = await fetch(pingUrl, { method: 'POST' });
+    Spot.toast(res.ok ? 'Sent /version and /workspaces — QLab’s answers appear below.'
+                      : 'The QLab client isn’t running (is the monitor enabled?).', res.ok ? '' : 'error');
+    setTimeout(() => { const t = document.querySelector('.toast'); if (t) t.hidden = true; }, 4000);
+    poll.now();
+  });
+})();
+</script>
 {% elif monitor.listener_type == 'tempest' %}
 <p class="muted">
   This monitor records one value from the Tempest hub's UDP broadcasts — there's

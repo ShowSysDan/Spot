@@ -459,3 +459,14 @@ button.is-busy, .button.is-busy { cursor: progress; }
 .log-types .count { color: var(--muted); margin-left: 0.3rem; font-size: 0.85em; }
 .log-search { min-width: 16rem; }
 mark { background: rgba(227, 179, 65, 0.35); color: inherit; border-radius: 2px; }
+
+/* QLab OSC traffic view */
+.osc-tools { align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.osc-wrap { max-height: 28rem; overflow: auto; margin: 0.5rem 0 1.5rem; }
+table.osc td { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem;
+  padding: 0.3rem 0.6rem; white-space: nowrap; }
+table.osc td:last-child { white-space: normal; word-break: break-all; }
+.osc-out, tr.osc-out td:nth-child(2) { color: var(--muted); }
+.osc-in, tr.osc-in td:nth-child(2), tr.osc-in td:nth-child(4) { color: #4ade80; }
+.osc-drop, tr.osc-drop td { color: #f87171; }
+.osc-hide-noise tr.osc-noise { display: none; }

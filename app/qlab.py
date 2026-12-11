@@ -38,6 +38,9 @@ KEEPALIVE_SECONDS = 20
 ANSWER_GRACE_SECONDS = 2 * KEEPALIVE_SECONDS + 5
 MAX_DATAGRAM = 65535
 RECENT_EVENTS = 25
+# Raw OSC traffic (both directions) kept for the monitor page's OSC view.
+TRAFFIC_ENTRIES = 300
+MAX_ARGS_SHOWN = 8
 MAX_FIELD_CHARS = 200
 # Resolve the QLab host again this often (DHCP, a renamed Mac); after a
 # failed lookup, try again this soon (the last good address stays in use).
@@ -116,6 +119,24 @@ def format_event(address: str, args: list[Any]) -> tuple[str | None, str | None]
     return ev.key, line
 
 
+def _arg_text(a: Any) -> str:
+    """One OSC argument as the traffic view shows it."""
+    if isinstance(a, str):
+        return '"' + _clip(a) + '"'
+    if isinstance(a, (bytes, bytearray)):
+        return f"<blob {len(a)} bytes>"
+    if a is None:
+        return "nil"
+    return _clip(a)
+
+
+def args_text(args: list[Any] | tuple[Any, ...]) -> str:
+    shown = " ".join(_arg_text(a) for a in list(args)[:MAX_ARGS_SHOWN])
+    if len(args) > MAX_ARGS_SHOWN:
+        shown += f" … (+{len(args) - MAX_ARGS_SHOWN} more)"
+    return shown
+
+
 def listen_messages(events: tuple[str, ...], workspace: str | None) -> list[str]:
     """/listen for everything, or /listen/<event> per chosen event."""
     prefix = f"/workspace/{workspace}" if workspace else ""
@@ -156,12 +177,47 @@ class QLabClient(threading.Thread):
         self.last_error: str | None = None
         self.by_event: dict[str, int] = {}
         self.recent: collections.deque = collections.deque(maxlen=RECENT_EVENTS)
+        # Every OSC message sent or received (bounded), for the OSC traffic view.
+        self.traffic: collections.deque = collections.deque(maxlen=TRAFFIC_ENTRIES)
+        self.traffic_seq = 0
+        self.sent = 0
+        self.local_port: int | None = None
         self._answering = False
 
     # -- control --------------------------------------------------------------
 
     def stop(self) -> None:
         self._stop_event.set()
+
+    def probe(self) -> bool:
+        """Ask QLab something it always answers (/version, /workspaces).
+
+        Sent from the client's own socket, so the reply shows in the traffic
+        view exactly like the /listen replies would. False if not running.
+        """
+        if self._sock is None or self._target is None:
+            return False
+        self._send("/version")
+        self._send("/workspaces")
+        return True
+
+    def _record(self, direction: str, peer: str, address: str, args: str = "",
+                note: str = "") -> None:
+        with self._lock:
+            self.traffic_seq += 1
+            self.traffic.append({"seq": self.traffic_seq, "at": datetime.now(timezone.utc),
+                                 "dir": direction, "peer": peer, "address": address[:200],
+                                 "args": args, "note": note})
+
+    def traffic_since(self, after: int = 0) -> dict[str, Any]:
+        with self._lock:
+            rows = [dict(r) for r in self.traffic if r["seq"] > after]
+            return {"seq": self.traffic_seq, "rows": rows, "sent": self.sent,
+                    "packets": self.packets, "ignored": self.ignored,
+                    "local_port": self.local_port,
+                    "target": f"{self.host}:{self.port}",
+                    "target_ip": (f"{self._target[0]}:{self._target[1]}"
+                                  if self._target else None)}
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -179,6 +235,9 @@ class QLabClient(threading.Thread):
                 "recent": list(self.recent),
                 "answering": self._is_answering(),
                 "target": f"{self.host}:{self.port}",
+                "target_ip": (f"{self._target[0]}:{self._target[1]}" if self._target else None),
+                "local_port": self.local_port,
+                "sent": self.sent,
                 "events": list(self.events),
             }
 
@@ -212,10 +271,18 @@ class QLabClient(threading.Thread):
     def _send(self, address: str, *args: Any) -> None:
         if self._sock is None or self._target is None:
             return
+        peer = f"{self._target[0]}:{self._target[1]}"
+        # The passcode is a secret: never shown in the traffic view.
+        shown = '"••••"' if address.endswith("/connect") and args else args_text(args)
         try:
             self._sock.sendto(encode_message(address, *args), self._target)
         except OSError as e:
             self._note_error(f"send {address} failed: {e}")
+            self._record("out", peer, address, shown, f"send failed: {e}")
+            return
+        with self._lock:
+            self.sent += 1
+        self._record("out", peer, address, shown)
 
     def _subscribe(self, first: bool) -> None:
         prefix = f"/workspace/{self.workspace}" if self.workspace else ""
@@ -247,6 +314,7 @@ class QLabClient(threading.Thread):
             sock.bind(("0.0.0.0", 0))
             sock.settimeout(1.0)
             self._sock = sock
+            self.local_port = sock.getsockname()[1]
         except OSError as e:
             log.error("qlab monitor=%s cannot open a UDP socket: %s", self.monitor_name, e)
             return
@@ -275,7 +343,7 @@ class QLabClient(threading.Thread):
                     time.sleep(1.0)
                     continue
                 try:
-                    self._on_datagram(data, addr[0])
+                    self._on_datagram(data, addr[0], addr[1])
                 except Exception:
                     log.exception("qlab handler error monitor=%s", self.monitor_name)
         finally:
@@ -300,10 +368,18 @@ class QLabClient(threading.Thread):
                 log.warning("qlab monitor=%s: no answer from QLab at %s:%d",
                             self.monitor_name, self.host, self.port)
 
-    def _on_datagram(self, data: bytes, src_ip: str) -> None:
+    def _on_datagram(self, data: bytes, src_ip: str, src_port: int = 0) -> None:
+        peer = f"{src_ip}:{src_port}"
         if self._addrs and src_ip not in self._addrs:
             with self._lock:
                 self.ignored += 1
+            try:
+                first = decode_packet(data)[0]
+                what, args = first[0], args_text(first[1])
+            except (OSCError, IndexError):
+                what, args = f"<{len(data)} bytes>", ""
+            self._record("drop", peer, what, args,
+                         f"ignored: not from {self.host} ({', '.join(sorted(self._addrs))})")
             return
         now = datetime.now(timezone.utc)
         with self._lock:
@@ -317,9 +393,12 @@ class QLabClient(threading.Thread):
         except OSCError as e:
             with self._lock:
                 self.ignored += 1
+            self._record("drop", peer, f"<{len(data)} bytes>", data[:32].hex(" "),
+                         f"unreadable OSC: {e}")
             log.debug("qlab monitor=%s unreadable packet: %s", self.monitor_name, e)
             return
         for address, args in messages:
+            self._record("in", peer, address, args_text(args))
             if address.startswith("/reply/") or address.startswith("/update/"):
                 self._on_reply(address, args)
                 continue
@@ -404,9 +483,21 @@ class QLabManager:
     def status(self) -> dict[int, bool]:
         return self._workers.status()
 
-    def snapshot(self, monitor_id: int) -> Optional[dict[str, Any]]:
+    def _alive(self, monitor_id: int) -> Optional[QLabClient]:
         t = self._workers.get(monitor_id)
-        return t.snapshot() if t is not None and t.is_alive() else None
+        return t if t is not None and t.is_alive() else None
+
+    def snapshot(self, monitor_id: int) -> Optional[dict[str, Any]]:
+        t = self._alive(monitor_id)
+        return t.snapshot() if t else None
+
+    def traffic(self, monitor_id: int, after: int = 0) -> Optional[dict[str, Any]]:
+        t = self._alive(monitor_id)
+        return t.traffic_since(after) if t else None
+
+    def probe(self, monitor_id: int) -> bool:
+        t = self._alive(monitor_id)
+        return t.probe() if t else False
 
 
 def _spec(m: Monitor) -> dict[str, Any]:

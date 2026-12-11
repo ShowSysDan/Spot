@@ -3,6 +3,17 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.17.1 — 2026-12-11
+
+No new packages, no database change: `git pull` and restart.
+
+### Added
+- **OSC traffic view on QLab monitors.** The monitor page lists, live,
+  every OSC message Spot sends to QLab and every one it receives (address,
+  arguments, peer, time), including replies from an unexpected address that
+  used to be dropped without a trace. A *Ping QLab* button sends `/version`
+  and `/workspaces` to test the round trip. The passcode is masked.
+
 ## 1.17.0 — 2026-12-08
 
 **Upgrade: `git pull` and restart, as usual — but note that sign-in is ON

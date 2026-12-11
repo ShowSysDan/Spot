@@ -977,6 +977,21 @@ and event counts, the last reply status (e.g. `denied` = wrong passcode) and
 the latest events. Spot receives on an ephemeral UDP port, as a reply to its
 own packets, so no inbound firewall rule is needed.
 
+**OSC traffic view.** Under *OSC traffic* the QLab monitor page lists, live,
+every OSC message Spot sends (→) and receives (←), with time, peer address
+and arguments (the passcode is masked). *Ping QLab* sends `/version` and
+`/workspaces`, which QLab always answers. Packets from an address other than
+the configured QLab host are listed in red as *ignored*. When nothing comes
+back:
+
+- only → rows: QLab isn't answering. Check that OSC is on in the workspace,
+  the port is right (53000) and no firewall on the Mac blocks UDP from Spot.
+  A working `ping` only proves the host is up; it doesn't show UDP reaching QLab;
+- ← `/reply/...` with `"status":"denied"`: OSC access is on but the
+  passcode (or the no-passcode permissions) doesn't allow it;
+- red *ignored* rows: QLab answers from another IP (a second network
+  interface). Set the monitor's host to that address.
+
 **Forwarding to syslog (FetchLog).** Set the destination once on
 *Setup → Logging → Log monitor forwarding* (`host:port`, UDP or TCP,
 facility), then tick *Forward to syslog* on each log monitor. Every new line
