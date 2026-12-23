@@ -56,6 +56,8 @@
       {% if full_nav %}
       <a href="{{ url_for('web.index') }}"
          class="{{ 'active' if ep == 'web.index' or (ep.startswith('web.monitor_') and ep != 'web.monitor_new') }}">Monitors</a>
+      <a href="{{ url_for('web.amp_list') }}"
+         class="{{ 'active' if ep.startswith('web.amp_') }}" title="d&amp;b amplifiers by venue">Amps</a>
       <a href="{{ url_for('web.shows') }}"
          class="{{ 'active' if ep.startswith('web.show') }}">Shows</a>
       <a href="{{ url_for('web.reports') }}"

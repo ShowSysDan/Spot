@@ -193,6 +193,7 @@ short ranges or `/series` with `max_points`.
 |---|---|
 | [`GET /`](#get-) | Ping / check the key, Spot version, timezone |
 | [`GET /monitors`](#get-monitors) | All monitors with their latest reading |
+| [`GET /amps`](#get-amps-and-get-ampsid) · [`GET /amps/{id}`](#get-amps-and-get-ampsid) | d&b amplifiers: identity, status, channels |
 | [`GET /stats`](#get-stats) | Statistics for monitors over a range |
 | [`GET /series`](#get-series) | Readings (optionally downsampled) for charting |
 | [`GET /report.pdf`](#get-reportpdf) | Branded PDF report for monitors over a range |
@@ -223,7 +224,9 @@ Check connectivity and that the key works.
 
 ### `GET /monitors`
 
-Every monitor, sorted by name.
+Every monitor, sorted by name. The monitors of d&b amplifiers (some 20 per
+amp) are left out unless you add `?amps=1`; [`GET /amps/{id}`](#get-amps-and-get-ampsid)
+lists their ids.
 
 ```json
 {
@@ -251,6 +254,35 @@ Every monitor, sorted by name.
 | `enabled` | Disabled monitors keep their history but receive no new data. |
 | `kind` | `numeric` (readings with values) or `log` (text lines, e.g. a QLab show-control log). |
 | `latest` | Newest reading with a value, however old; `null` if none ever. For a `log` monitor it is the newest line instead: `{"ts": …, "line": "GO 24 · intro music (Audio)"}`. |
+
+### `GET /amps` and `GET /amps/{id}`
+
+`GET /amps` returns `{"amps": [...]}`, optionally only `?location=<venue>`;
+`GET /amps/{id}` returns one amplifier plus `monitors`, its monitor ids for
+use with `/stats` and `/series`.
+
+```json
+{
+  "id": 1, "name": "FOH Left", "location": "Walt Disney Theater",
+  "host": "10.20.30.41", "enabled": true,
+  "model": "D80", "device_name": "FOH Left", "serial": "Z1234.001",
+  "status": "compromised", "status_text": "Channel B: Overtemperature",
+  "status_since": "2026-12-23T08:34:27-05:00", "last_seen": "2026-12-23T08:35:01-05:00",
+  "connected": true, "standby": false,
+  "preset": 3, "preset_name": "Main", "preset_modified": false,
+  "fallback_active": false, "override_active": false,
+  "channels": [{"channel": "A", "name": "Subs", "muted": false, "gain": 0.0, "level": -12.5,
+                "signal": true, "limiting": false, "clip": false, "error": null}],
+  "monitors": {"events": 10, "status": 11, "level.A": 12}
+}
+```
+
+`status` is `ok`, `warning`, `compromised`, `fault`, `offline`, `starting`
+(Spot is connecting) or `disabled`. Channel values are `null` while the amp
+isn't connected, or when a channel has no such setting (combined channels).
+
+For uptime monitors there are simpler checks without a key: see *Uptime
+Kuma* in the README.
 
 ### `GET /stats`
 

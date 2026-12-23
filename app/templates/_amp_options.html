@@ -1,0 +1,44 @@
+{# Settings shared by the amplifier form and the bulk import.
+   `cur(name, default)` gives the present value; `on(name, default)` a checkbox's. #}
+<label>Venue
+  <input list="locations" type="text" name="location" maxlength="120" value="{{ cur('location', '') }}"
+         placeholder="e.g. Walt Disney Theater">
+  <datalist id="locations">{% for loc in locations %}<option value="{{ loc }}">{% endfor %}</datalist>
+  <small class="muted">Amplifiers are grouped by venue. Its monitors get the same location.</small>
+</label>
+<fieldset class="group">
+  <legend>Graphs for each channel</legend>
+  <div class="field">
+    {% for m in all_metrics %}
+    <label class="checkbox"><input type="checkbox" name="metrics" value="{{ m.key }}" {% if m.key in chosen_metrics %}checked{% endif %}>
+      <span>{{ m.label }} <span class="muted">— {{ m.note }}</span></span></label>
+    {% endfor %}
+  </div>
+  <small class="muted">Spot makes one monitor per channel ({{ channels|join(', ') }}) for each. An event log (status, mutes,
+    clips, presets, errors) and a status graph always come with the amp. Unticking one later stops recording and keeps its history.</small>
+  <div class="form-row">
+    <label>Store values every (seconds)
+      <input type="number" name="interval_seconds" min="{{ min_interval }}" max="{{ max_interval }}" value="{{ cur('interval_seconds', default_interval) }}">
+    </label>
+    <label>Keep data for (days)
+      <input type="number" name="retention_days" min="1" value="{{ cur('retention_days', '') }}"
+             placeholder="{% if default_retention %}blank = default ({{ default_retention }}d){% else %}blank = keep forever{% endif %}">
+    </label>
+  </div>
+  <small class="muted">The amp pushes changes by itself; this only limits how often they are written down. Clips between two
+    writes are still counted, and mutes and errors are logged as they happen.</small>
+</fieldset>
+<fieldset class="group">
+  <legend>Status and events</legend>
+  <label class="checkbox"><input type="checkbox" name="warn_standby" {% if on('warn_standby', False) %}checked{% endif %}>
+    Standby counts as a warning</label>
+  <label class="checkbox"><input type="checkbox" name="warn_preset" {% if on('warn_preset', False) %}checked{% endif %}>
+    A modified AmpPreset counts as a warning</label>
+  <label class="checkbox"><input type="checkbox" name="syslog_forward" {% if on('syslog_forward', False) %}checked{% endif %}>
+    Send events to the syslog server</label>
+  <small class="muted">
+    {% if forward_address %}Events go to <code>{{ forward_address }}</code> with the amp's name as the host name and app <code>dbamp</code>.
+    {% else %}<span class="off">No syslog server is set yet</span> — add one on
+    <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>.{% endif %}</small>
+</fieldset>
+<label class="checkbox"><input type="checkbox" name="enabled" {% if on('enabled', True) %}checked{% endif %}> Enabled</label>

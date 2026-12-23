@@ -29,7 +29,10 @@
       <a class="button primary" href="{{ url_for('web.monitor_new') }}">Add your first monitor</a>
       <a class="button" href="{{ url_for('web.modbus_new') }}">Add a Modbus sensor</a>
       <a class="button" href="{{ url_for('web.tempest_new') }}">Add a Tempest weather station</a>
+      <a class="button" href="{{ url_for('web.amp_import') }}">Add d&amp;b amplifiers</a>
     </p>
+    {% if amp_monitors_hidden %}<p class="muted">Amplifiers and their graphs are on the
+      <a href="{{ url_for('web.amp_list') }}">Amps</a> page.</p>{% endif %}
   </div>
 {% else %}
 
@@ -63,6 +66,10 @@
 </section>
 {% endfor %}
 
+{% if amp_monitors_hidden %}
+<p class="muted">Amplifiers and their {{ amp_monitors_hidden }} graphs and logs are on the
+  <a href="{{ url_for('web.amp_list') }}">Amps</a> page.</p>
+{% endif %}
 <details class="manage" id="manage" open>
   <summary><h2>Manage</h2></summary>
   <table class="grid" id="manage-table">

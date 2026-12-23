@@ -14,6 +14,11 @@
     <p class="muted">WeatherFlow Tempest hubs heard over UDP (temperature, wind, rain, lightning, …).</p>
     <span class="badge off">{{ counts.tempest }} station{{ '' if counts.tempest == 1 else 's' }}</span>
   </a>
+  <a class="card setup-card" href="{{ url_for('web.amp_list') }}">
+    <h3>d&amp;b amplifiers</h3>
+    <p class="muted">Status, mutes, clips and levels from d&amp;b audiotechnik amplifiers over the network.</p>
+    <span class="badge off">{{ counts.amps }} amplifier{{ '' if counts.amps == 1 else 's' }}</span>
+  </a>
   <a class="card setup-card" href="{{ url_for('web.storage') }}">
     <h3>Storage</h3>
     <p class="muted">Database size, rows per monitor, retention.</p>

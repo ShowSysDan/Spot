@@ -103,6 +103,9 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("monitors", "qlab_events", "TEXT"),
     ("monitors", "syslog_forward", "BOOLEAN NOT NULL DEFAULT FALSE"),
     ("monitors", "syslog_app_name", "VARCHAR(48)"),
+    ("monitors", "dbamp_id",
+     'INTEGER REFERENCES "{schema}".dbamps(id) ON DELETE CASCADE'),
+    ("monitors", "dbamp_field", "VARCHAR(48)"),
 )
 
 

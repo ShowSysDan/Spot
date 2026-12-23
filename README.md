@@ -38,6 +38,10 @@ and lets you browse, query, graph, and export the data.
     as a log line. See [QLab and log monitors](#qlab-and-log-monitors).
   TCP/UDP ports are **auto-assigned** from the **6101–6199** range; Spot
   vibe-checks bindability before claiming one. The user can't pick a port.
+- **d&b amplifiers** — add d&b audiotechnik amps by IP address (or a whole
+  list or range). Spot keeps one read-only connection to each, logs status,
+  mutes, clips and errors, graphs every channel, remembers serial numbers,
+  and answers Uptime Kuma. See [d&b amplifiers](#db-amplifiers).
 - **Log monitors** — a monitor can record text lines instead of numbers.
   Logs get their own searchable, live view with an activity histogram (never
   a line chart), keep a set number of days like any monitor, and can forward
@@ -367,6 +371,8 @@ migration.
 | `/setup/logging` | Setup → Logging & syslog | Syslog destination / transport / app name / facility, what to log, recent log |
 | `/modbus`, `/modbus/new`, `/modbus/<id>` | Setup → Modbus devices | Polled Modbus TCP sensors |
 | `/tempest`, `/tempest/new`, `/tempest/<id>` | Setup → Tempest weather stations | Tempest hubs heard over UDP; live view of what each is sending |
+| `/amps`, `/amps/new`, `/amps/import`, `/amps/<id>` | Amps | d&b amplifiers by venue: status, channels, events, graphs, where each unit has been |
+| `/health`, `/health/amps`, `/health/amps/<id>` | — | Health checks for Uptime Kuma and the like (no sign-in) |
 | `/storage` | Setup → Storage | Database size and rows per monitor |
 | `/login`, `/logout` | your name, *Sign out* | Family sign-in (only while `SPOT_AUTH_DB_SCHEMA` is set) |
 | `/api/v1/…` | — | External API, see [docs/API.md](docs/API.md) |
@@ -929,7 +935,7 @@ in the message, updates the live table, and stores a reading on each bound
 monitor whose value is present. Bound monitors are re-read from the
 database every 10 seconds and immediately after a change in the UI. A port
 that is already in use is refused on the form; a listener that fails to
-bind at start-up logs the error (category *Listeners, Modbus & Tempest*)
+bind at start-up logs the error (category *Listeners, Modbus, Tempest, QLab & amplifiers*)
 and the station page shows it as *stopped*. Datagrams that aren't JSON are
 logged as warnings; messages from unlisted devices and unknown message
 types are counted as *ignored* and otherwise dropped.
@@ -1012,6 +1018,89 @@ copy for the monitor's retention (e.g. 30 days) while the syslog server keeps
 the long-term record. Forwarding never slows ingest: lines wait in a bounded
 queue and are dropped (and counted on the Logging page) if the server can't
 keep up.
+
+### d&b amplifiers
+
+**Amps** lists d&b audiotechnik amplifiers grouped by venue. Supported:
+D90, D80, D40, D25, D20, 40D, 30D, 25D, 10D, 5D and 5DM, over their
+network control interface (AES70/OCA).
+
+#### Add amplifiers
+
+*New amplifier* takes one IP address; *Bulk import* takes a list, one per
+line:
+
+```
+10.20.30.41
+10.20.30.42, FOH Left, Walt Disney Theater
+10.20.30.50-65
+10.20.31.0/24
+```
+
+By default only addresses where a d&b amp answers are added. An amp without
+a name takes the device name set on the amp. Spot needs to reach TCP port
+50014 (30013 for D80, D20, 30D and 10D) on each amp; it finds out which.
+
+#### What Spot records
+
+Each amp gets its own monitors, with the amp's venue as their location:
+
+| Monitor | Records |
+|---------|---------|
+| *amp* `events` | Log: status changes, mute / unmute, clips, channel and device errors, standby, AmpPreset changes, input fallback / override, renames, connection lost / restored, another unit at the same address |
+| *amp* `status` | 0 OK, 1 warning, 2 compromised, 3 fault, 4 offline |
+| *amp* `Ch A level` | Highest level (headroom) in each interval |
+| *amp* `Ch A clips` | Times the OVL indicator came on in each interval |
+| *amp* `Ch A limiting` | 1 while the GR indicator is on |
+| *amp* `Ch A mute` | 1 while muted |
+| *amp* `Ch A signal`, `gain` | Optional: input signal (ISP) and gain setting |
+
+The amp interface Spot uses has no voltage reading, so there is none here.
+A clip is logged at once; repeats on the same channel are summed up once a
+minute. These monitors work like any other (graphs, reports, alerts): for an
+alert on any problem, alert on the `status` monitor above 0.5. To keep the
+home page and wall display readable they are listed on the Amps pages only
+(`/wall?ids=…` can still show them); reports open from the amp's page.
+With sign-in on, an amp's event log is as public as every monitor's live
+dashboard (see [Sign-in](#sign-in)), and its lines name addresses and serial
+numbers.
+
+#### Which amp is where
+
+IP address, model, device name and serial number are kept with first and last
+seen times, also after the amp is deleted from Spot. When a known serial
+number turns up at another address or entry, the event log says where it was
+before. An amp that doesn't report a serial number is still tracked by
+address, model and name.
+
+#### Load on the amplifier
+
+One TCP connection per amp, and nothing is ever set. After connecting, Spot
+subscribes to about 45 values and reads each once, one request at a time;
+from then on the amp pushes changes and Spot only sends a heartbeat every
+5 seconds. A lost connection is retried after 5 seconds, slowing to every
+30. *Store values every* only affects Spot's database, not the amp.
+
+#### Syslog
+
+Tick *Send events to the syslog server* on the amp or in the import. Lines
+go to the server set under Setup → Logging & syslog (log forwarding), with the amp's
+name as host name and `dbamp` as app name.
+
+#### Uptime Kuma
+
+Two ways; both treat everything but *OK* as down:
+
+- **Kuma asks Spot** (HTTP(s) monitor): `http://<spot>:6100/health/amps/<id>`
+  for one amp, `/health/amps?location=Walt%20Disney%20Theater` for a venue,
+  `/health/amps` for all, `/health` for Spot itself. 200 means healthy, 503
+  not; the JSON has `"status": "OK"`. No sign-in, and no addresses or serial
+  numbers in the answers. Disabled amps are left out of the lists.
+- **Spot tells Kuma** (Push monitor): paste the push URL into the amp's
+  *Advanced* settings. Spot calls it every 30 seconds and on every
+  status change; keep Kuma's heartbeat interval at 60 seconds or more.
+
+Standby and a modified AmpPreset count as OK unless ticked on the amp.
 
 ### Reports
 
@@ -1098,9 +1187,9 @@ end with `[src=<client IP>]`, so UI changes and API calls are attributable.
 | API requests | info | one line per `/api/v1` call: method, path, status, time, size, API key name, source IP (4xx as warning, 5xx as error); shows created / changed / deleted via the API |
 | Security | info | sign-ins, sign-outs, failed / refused / rate-limited sign-ins, pages refused to read-only users or non-administrators, sign-in unavailable (see [Sign-in](#sign-in)); rejected or disabled API keys, refused cross-site form posts, ingest from outside `SPOT_INGEST_ALLOW`, settings appended to `.env` at start-up |
 | Data ingest | warning | malformed payloads; at *Debug* every accepted reading (busy!) |
-| Changes in the web UI | info | monitors, shows, Modbus devices, Tempest stations, API keys, acknowledgements and settings created / changed / deleted |
+| Changes in the web UI | info | monitors, shows, Modbus devices, Tempest stations, amplifiers, API keys, acknowledgements and settings created / changed / deleted |
 | Show reports & webhooks | info | show report deliveries to callback URLs and their retries |
-| Listeners, Modbus & Tempest | info | TCP/UDP and Tempest listeners starting / stopping / failing to bind; Modbus read and decode errors; Tempest datagrams that aren't JSON |
+| Listeners, Modbus, Tempest, QLab & amplifiers | info | TCP/UDP and Tempest listeners starting / stopping / failing to bind; Modbus read and decode errors; Tempest datagrams that aren't JSON; amplifiers changing status |
 | Exports | info | CSV and PDF downloads (which monitors, which range) |
 | System | info | start-up, database schema, retention purges |
 
@@ -1114,7 +1203,7 @@ logging in to the server. It starts empty after a restart.
 Under the hood these are Python loggers under `spot.*` (`spot.alerts`,
 `spot.api.access`, `spot.api.v1`, `spot.security`, `spot.ingest`,
 `spot.api`, `spot.web`, `spot.shows`, `spot.notify`, `spot.listeners`,
-`spot.modbus`, `spot.tempest`, `spot.data`, `spot.db`, `spot.janitor`); the category map is
+`spot.modbus`, `spot.tempest`, `spot.dbamp`, `spot.data`, `spot.db`, `spot.janitor`); the category map is
 in `app/logging_config.py`.
 
 ---
@@ -1135,6 +1224,11 @@ Browser ──► Flask (web UI, /api/ingest, /api/event, /data/...)
                 ├── TempestManager
                 │     └── TempestListener thread (per enabled Tempest station)
                 │           ↳ Decodes hub UDP messages, dispatches to bound Monitors
+                │
+                ├── AmpManager
+                │     ├── AmpClient thread (per enabled d&b amplifier)
+                │     │     ↳ Subscribes over TCP, stores what the amp pushes
+                │     └── KumaPusher thread (optional push URLs)
                 │
                 ├── JanitorThread (single, periodic retention enforcement)
                 │
@@ -1191,10 +1285,10 @@ other family apps** (QSYSRadio, Leash, ...). Accounts are managed in
 
 | Who | Can |
 |-----|-----|
-| Anyone, no sign-in | Ingest (`/api/ingest/<token>`, `/api/event/<token>`, TCP / UDP / Modbus / Tempest / QLab listeners); the external API `/api/v1` (API keys); static files; the **signage pages**: wall display `/wall` and monitor live dashboards `/monitors/<id>/dashboard`, plus the read-only JSON they poll (`/data/latest`, `/data/monitor/<id>/recent`, `/latest`, `/log`). Signage players can't sign in, so these stay public: anyone who can reach Spot can watch live values there. |
+| Anyone, no sign-in | Ingest (`/api/ingest/<token>`, `/api/event/<token>`, TCP / UDP / Modbus / Tempest / QLab listeners); the external API `/api/v1` (API keys); the health checks `/health…` (names and states only); static files; the **signage pages**: wall display `/wall` and monitor live dashboards `/monitors/<id>/dashboard`, plus the read-only JSON they poll (`/data/latest`, `/data/monitor/<id>/recent`, `/latest`, `/log`). Signage players can't sign in, so these stay public: anyone who can reach Spot can watch live values there. |
 | Read-only account (`is_readonly`) | Look at every other page, chart, report and export; no changes (every form post answers 403). |
-| User (`is_app_user`) | Also operate: enable / disable monitors, Modbus devices and Tempest stations, poll now, acknowledge alerts, enable / disable / test alert actions, create / edit / deliver / delete shows. |
-| Administrator (`is_app_admin` or role `admin`) | Also Setup: API keys, Logging & syslog, Units, Storage, webhook test; create / edit / delete monitors, Modbus devices, Tempest stations and alert actions; purge or clear a monitor's data. Only administrators see *Setup* and *+ New monitor* in the menu. |
+| User (`is_app_user`) | Also operate: enable / disable monitors, Modbus devices, Tempest stations and amplifiers, poll now, acknowledge alerts, enable / disable / test alert actions, create / edit / deliver / delete shows. |
+| Administrator (`is_app_admin` or role `admin`) | Also Setup: API keys, Logging & syslog, Units, Storage, webhook test; create / edit / delete monitors, Modbus devices, Tempest stations, amplifiers and alert actions; purge or clear a monitor's data. Only administrators see *Setup* and *+ New monitor* in the menu. |
 
 Accounts that must change their password are sent to 321Theater first.
 Sign-in attempts are limited to 15 per minute per IP. Pages answer 302 to
@@ -1291,6 +1385,12 @@ CREATE SCHEMA spot AUTHORIZATION spot_user;
   of which message is which value, its unit and conversions), the decoder,
   and the listener. To support a new hub message, add a `MessageType` and
   its `Field`s there; the forms and station page pick them up.
+- `app/ocp1.py` — the AES70/OCA wire protocol (OCP.1): framing, decoding
+  and a one-request-at-a-time client link. It has no "set" commands.
+- `app/dbamp.py` — d&b amplifiers: model and object number tables, the
+  status rules, sub monitors (`METRICS`), the client thread per amp, bulk
+  import parsing and the Uptime Kuma push. To record another channel value,
+  add an `Obj` and a `Metric`.
 - `app/db.py` — to add a column to an existing table, append a line to
   `_ADDED_COLUMNS`; it is applied idempotently on every start.
 - `app/routes/web.py` — form handlers are decorated with `@_form_view`
@@ -1311,3 +1411,8 @@ The version lives in `app/version.py` and is bumped with every change;
 ## License
 
 TBD.
+
+The amplifier object tables and status rules in `app/dbamp.py` are derived
+from the d&b audiotechnik Q-SYS plug-in, Copyright (C) 2026 d&b audiotechnik
+GmbH & Co. KG; its licence text is reproduced in that file. Spot is not a
+d&b audiotechnik product and is not endorsed by them.

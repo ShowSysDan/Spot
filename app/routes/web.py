@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from flask import (Blueprint, Response, abort, current_app, flash, jsonify, redirect,
                    render_template, request, url_for)
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from ..db import session_scope
@@ -29,11 +29,12 @@ from .. import tempest
 from .. import logforward
 from .. import qlab
 from ..qlab import QLabManager
+from ..dbamp import AmpManager, field_label
 from ..tempest import TempestManager
 from ..alerts import KINDS as ALERT_KINDS, active_alerts_by_monitor
 from .. import logging_config as logcfg
 from .. import units
-from ..models import Alert, AlertAction, ApiKey, ModbusDevice, Monitor, Reading, Show, TempestStation
+from ..models import Alert, AlertAction, ApiKey, DbAmp, ModbusDevice, Monitor, Reading, Show, TempestStation
 from ..notify import callback_url_problem, one_line, post_json
 from ..shows import (
     MAX_SHOW_SECONDS,
@@ -93,7 +94,7 @@ def _same_origin_posts():
     return None
 
 
-VALID_LISTENER_TYPES = ("http", "tcp", "udp", "modbus", "tempest", "qlab")
+VALID_LISTENER_TYPES = ("http", "tcp", "udp", "modbus", "tempest", "qlab", "dbamp")
 # Listener types whose messages may be stored as a log (text) instead of numbers.
 LOG_CAPABLE_TYPES = ("http", "tcp", "udp", "qlab")
 
@@ -187,6 +188,10 @@ def _qlab() -> QLabManager:
     return current_app.config["SPOT_QLAB"]
 
 
+def _amps() -> AmpManager:
+    return current_app.config["SPOT_AMPS"]
+
+
 # A monitor whose newest reading is older than this is shown as "stale" on
 # the home page. Modbus monitors use 3x their device's poll interval instead,
 # since Spot knows exactly how often those should report; Tempest monitors
@@ -211,8 +216,13 @@ def index():
         group_by = "location"
     with session_scope() as s:
         rows = []
+        hidden = 0
         for m in s.query(Monitor).order_by(Monitor.name).all():
             v = monitor_view(m)
+            if v["dbamp_id"]:
+                # Dozens per rack: they have their own pages (Amps).
+                hidden += 1
+                continue
             if m.modbus_device is not None:
                 v["stale_after"] = max(30, 3 * m.modbus_device.poll_interval_seconds)
             elif m.listener_type == "tempest":
@@ -236,6 +246,7 @@ def index():
         groups.setdefault(r["group_key"], []).append(r)
     resp = current_app.make_response(render_template(
         "index.html", monitors=rows, groups=list(groups.items()), group_by=group_by,
+        amp_monitors_hidden=hidden,
         has_categories=any(r["category"] for r in rows)))
     if request.args.get("group") == group_by:
         resp.set_cookie("spot_group", group_by, max_age=365 * 86400, samesite="Lax")
@@ -296,7 +307,9 @@ def _monitor_form(mid: int | None):
             select(Monitor.category).where(Monitor.category.is_not(None))).all()}
             | set(SUGGESTED_CATEGORIES), key=str.lower)
     return render_template("monitor_form.html", monitor=data, is_new=mid is None,
-                           listener_types=VALID_LISTENER_TYPES,
+                           # Amplifier monitors come with their amp (Amps → New).
+                           listener_types=(("dbamp",) if data and data["listener_type"] == "dbamp"
+                                           else VALID_LISTENER_TYPES[:-1]),
                            default_retention=current_app.config["SPOT"].default_retention_days,
                            modbus_devices=devices,
                            modbus_data_types=DATA_TYPES,
@@ -314,14 +327,15 @@ def _monitor_form(mid: int | None):
 def monitor_delete(mid: int):
     _manager().stop_monitor(mid)
     _qlab().stop(mid)
-    station_id = None
+    station_id = amp_id = None
     with session_scope() as s:
         m = s.get(Monitor, mid)
         if m:
-            station_id = m.tempest_station_id
+            station_id, amp_id = m.tempest_station_id, m.dbamp_id
             log.info("monitor deleted: %s id=%d", m.name, mid)
             s.delete(m)
     _tempest().refresh(station_id)
+    _amps().refresh(amp_id)
     logforward.reload()
     flash("Monitor deleted.", "success")
     return redirect(url_for("web.index"))
@@ -343,6 +357,7 @@ def monitor_toggle(mid: int):
         _qlab().stop(info["id"])
         log.info("monitor disabled: %s id=%d", info["name"], info["id"])
     _tempest().refresh(info["tempest_station_id"])
+    _amps().refresh(info["dbamp_id"])
     logforward.reload()
     flash(f"{info['name']} {'enabled' if info['enabled'] else 'disabled'}.", "success")
     return redirect(_safe_next() or url_for("web.index"))
@@ -362,6 +377,7 @@ def monitor_detail(mid: int):
     alerts = active_alerts_by_monitor().get(mid, [])
     qlab_live = _qlab_live(mid) if data["listener_type"] == "qlab" else None
     fwd = logforward.ForwardSettings.load() if data["is_log"] else None
+    data["dbamp_field_label"] = field_label(data["dbamp_field"])
     return render_template("monitor_detail.html", monitor=data, alerts=alerts,
                            qlab_live=qlab_live, qlab_events=qlab.EVENTS,
                            forward_address=fwd.address if fwd else None)
@@ -438,6 +454,8 @@ def wall():
     with session_scope() as s:
         all_monitors = [monitor_view(m) for m in s.scalars(
             select(Monitor).where(Monitor.enabled.is_(True)).order_by(Monitor.name))]
+    # Amplifier monitors only when asked for by id: there are dozens per rack.
+    all_monitors = [m for m in all_monitors if m["id"] in ids or not m["dbamp_id"]]
     locations = sorted({m["location"] for m in all_monitors if m["location"]})
     categories = sorted({m["category"] for m in all_monitors if m["category"]}, key=str.lower)
     shown = [m for m in all_monitors
@@ -542,8 +560,9 @@ def _alert_action_form(aid: int | None):
     with session_scope() as s:
         if aid is not None:
             data = _alert_action_view(_get_alert_action_or_404(s, aid))
-        monitors = [{"id": m.id, "name": m.name} for m in
-                    s.scalars(select(Monitor).order_by(Monitor.name))]
+        monitors = [{"id": m.id, "name": m.name} for m in s.scalars(
+            select(Monitor).where(or_(_pickable([data["monitor_id"]] if data and data["monitor_id"] else ()),
+                                      Monitor.dbamp_field == "status")).order_by(Monitor.name))]
     return render_template("alert_action_form.html", action=data, monitors=monitors,
                            kinds=ALERT_KINDS, protocols=alert_actions.PROTOCOLS,
                            methods=alert_actions.HTTP_METHODS,
@@ -695,12 +714,19 @@ def show_edit(sid: int):
     return _show_form(sid, None)
 
 
+def _pickable(ids):
+    """Monitors offered in a picker: all but those of amplifiers (some 20 per
+    amp would bury the rest), except the ones already chosen in `ids`."""
+    return or_(Monitor.dbamp_id.is_(None), Monitor.id.in_(list(ids or ())))
+
+
 def _show_form(sid: int | None, prefill: dict | None):
     with session_scope() as s:
         show = show_view(_get_show_or_404(s, sid)) if sid is not None else prefill
         # Shows chart and summarise values; log monitors have none.
         monitors = [monitor_view(m) for m in s.scalars(
-            select(Monitor).where(Monitor.kind != "log").order_by(Monitor.name))]
+            select(Monitor).where(Monitor.kind != "log", _pickable((show or {}).get("monitor_ids")))
+            .order_by(Monitor.name))]
     for m in monitors:
         m["location_key"] = m["location"] or ""
     return render_template("show_form.html", show=show, is_new=sid is None,
@@ -1010,6 +1036,7 @@ def setup():
         counts = {
             "modbus": s.query(ModbusDevice).count(),
             "tempest": s.query(TempestStation).count(),
+            "amps": s.query(DbAmp).count(),
             "monitors": s.query(Monitor).count(),
             "api_keys": s.query(ApiKey).filter(ApiKey.enabled.is_(True)).count(),
         }
@@ -1096,11 +1123,15 @@ def storage():
 def reports():
     """Compare monitors on one chart and export PDF/CSV reports."""
     with session_scope() as s:
-        rows = [monitor_view(m) for m in s.query(Monitor).filter(Monitor.kind != "log")
-                .order_by(Monitor.name).all()]
         recent_shows = [show_view(x) for x in s.scalars(
             select(Show).where(Show.starts_at <= datetime.now(timezone.utc))
             .order_by(Show.starts_at.desc()).limit(50))]
+        wanted = {int(x) for x in request.args.get("ids", "").split(",")
+                  if x.isascii() and x.isdigit() and len(x) < 10}
+        for x in recent_shows:
+            wanted.update(x["monitor_ids"])
+        rows = [monitor_view(m) for m in s.scalars(
+            select(Monitor).where(Monitor.kind != "log", _pickable(wanted)).order_by(Monitor.name))]
     return render_template("reports.html", monitors=rows, shows=recent_shows)
 
 
@@ -1574,10 +1605,24 @@ def _save_monitor(mid: int | None):
         # The unit comes from the sensor's own list (°C or °F, m/s or mph, …).
         unit = _form_str("tempest_unit") or unit
 
+    # What an amplifier monitor records is fixed by the amp it came with; the
+    # rest of the form (name, location, alerts…) applies as usual.
+    amp_binding: dict = {}
+    with session_scope() as s:
+        current = get_monitor_or_404(s, mid) if mid is not None else None
+        is_amp = current is not None and current.listener_type == "dbamp"
+        _check(is_amp == (listener_type == "dbamp"),
+               "Amplifier monitors come with their amplifier (Amps page) and can't change type.")
+        if is_amp:
+            amp_binding = {"dbamp_id": current.dbamp_id, "dbamp_field": current.dbamp_field}
+            amp_kind, unit = current.kind, current.unit
+
     # QLab is always a log; Modbus and Tempest are always numbers.
     kind = "log" if listener_type == "qlab" else _form_str("kind", "numeric")
+    if is_amp:
+        kind, value_regex = amp_kind, None
     _check(kind in ("numeric", "log"), "Unknown monitor kind.")
-    _check(kind == "numeric" or listener_type in LOG_CAPABLE_TYPES,
+    _check(is_amp or kind == "numeric" or listener_type in LOG_CAPABLE_TYPES,
            "Only HTTP, TCP, UDP and QLab monitors can record a log.")
     qlab_host = qlab_passcode = qlab_workspace = qlab_events = None
     qlab_port: int | None = None
@@ -1669,7 +1714,7 @@ def _save_monitor(mid: int | None):
                       kind=kind, qlab_host=qlab_host, qlab_port=qlab_port,
                       qlab_passcode=qlab_passcode, qlab_workspace=qlab_workspace,
                       qlab_events=qlab_events, syslog_forward=syslog_forward,
-                      syslog_app_name=syslog_app_name)
+                      syslog_app_name=syslog_app_name, **amp_binding)
         if mid is None:
             m = Monitor(**fields)
             s.add(m)
@@ -1693,6 +1738,7 @@ def _save_monitor(mid: int | None):
         _qlab().start(info)
     for station_id in {old_station_id, info["tempest_station_id"]}:
         _tempest().refresh(station_id)
+    _amps().refresh(info["dbamp_id"])
     logforward.reload()
 
     flash("Monitor saved.", "success")

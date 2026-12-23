@@ -72,7 +72,8 @@
       assigned from the 6101–6199 range on save. Modbus polls a Modbus TCP
       device — see the Modbus tab to add devices. Tempest records one value
       from a WeatherFlow Tempest weather station's UDP broadcasts — see
-      Setup → Tempest stations.
+      Setup → Tempest stations. Monitors for d&amp;b amplifiers are made on the
+      Amps page.
     </small>
   </label>
   <label id="kind_field">Records
@@ -325,7 +326,9 @@
     const t = sel.value;
     const logCapable = {{ log_capable_types|list|tojson }}.includes(t);
     if (t === 'qlab') kindSel.value = 'log';
-    if (!logCapable) kindSel.value = 'numeric';
+    // An amplifier monitor's kind and unit are fixed by the amp it came with.
+    const isAmp = t === 'dbamp';
+    if (!logCapable && !isAmp) kindSel.value = 'numeric';
     const isLog = kindSel.value === 'log';
     fs.style.display = (t === 'modbus') ? '' : 'none';
     tf.style.display = (t === 'tempest') ? '' : 'none';
@@ -335,10 +338,10 @@
     show('threshold_fields', !isLog);
     show('decimals_field', !isLog);
     // A Tempest monitor's unit comes from the sensor's own list below; logs have none.
-    const noUnit = t === 'tempest' || isLog;
+    const noUnit = t === 'tempest' || isLog || isAmp;
     unitField.style.display = noUnit ? 'none' : '';
     unitInput.required = !noUnit;
-    regexField.style.display = (t === 'tempest' || t === 'modbus' || isLog) ? 'none' : '';
+    regexField.style.display = (t === 'tempest' || t === 'modbus' || isLog || isAmp) ? 'none' : '';
     document.querySelector('[name=qlab_host]').required = (t === 'qlab');
   }
   sel.addEventListener('change', sync);

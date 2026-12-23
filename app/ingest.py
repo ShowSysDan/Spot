@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 
 from . import logforward
 from .db import session_scope
@@ -186,6 +186,17 @@ def store_reading(monitor_id: int, value: Optional[float], label: Optional[str],
         # After commit: only lines that were really stored get forwarded.
         logforward.submit(monitor_id, rts, label)
     return rid
+
+
+def store_values(rows: list[tuple[int, float]], ts: datetime) -> None:
+    """Store one value for each of several monitors in a single transaction,
+    for sources that sample many values at once. The caller rounds; values
+    must be finite."""
+    if not rows:
+        return
+    with session_scope() as s:
+        s.execute(insert(Reading), [
+            {"monitor_id": mid, "ts": ts, "value": _finite(float(value))} for mid, value in rows])
 
 
 def parse_log_payload(raw: str) -> str:

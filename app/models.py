@@ -76,6 +76,68 @@ class TempestStation(Base):
     )
 
 
+class DbAmp(Base):
+    """A d&b audiotechnik amplifier Spot keeps one AES70/OCA connection to
+    (see dbamp.py). Its sub monitors (event log, status, per-channel graphs)
+    are created with it and share its location."""
+    __tablename__ = "dbamps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    host: Mapped[str] = mapped_column(String(255), nullable=False)
+    # None = try the ports d&b amplifiers use; `found_port` is what answered.
+    port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    found_port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Named after its address until the amp has told Spot its own name.
+    auto_name: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Channel graphs wanted: comma-separated dbamp.METRICS keys.
+    metrics: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Channel values are stored at most this often.
+    interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    warn_standby: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    warn_preset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    kuma_push_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    # What the amp said about itself, and its last known state.
+    model: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    serial: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    guid: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    status_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    monitors: Mapped[list["Monitor"]] = relationship(
+        "Monitor", back_populates="dbamp",
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
+
+
+class DbAmpIdentity(Base):
+    """Which physical amplifier was seen where, and when. Kept when the
+    `DbAmp` is deleted, so an amp that turns up in another rack or venue can
+    be recognised by its serial number."""
+    __tablename__ = "dbamp_identities"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dbamp_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("dbamps.id", ondelete="SET NULL"), nullable=True, index=True)
+    amp_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    device_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    serial: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
 class Monitor(Base):
     __tablename__ = "monitors"
 
@@ -109,6 +171,16 @@ class Monitor(Base):
         index=True,
     )
     tempest_field: Mapped[str | None] = mapped_column(String(48), nullable=True)
+
+    # d&b amplifier binding: "events" (the amp's log), "status", or a channel
+    # value such as "level.A" (see dbamp.py).
+    dbamp_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("dbamps.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    dbamp_field: Mapped[str | None] = mapped_column(String(48), nullable=True)
 
     decimal_places: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -156,6 +228,7 @@ class Monitor(Base):
     tempest_station: Mapped["TempestStation | None"] = relationship(
         "TempestStation", back_populates="monitors"
     )
+    dbamp: Mapped["DbAmp | None"] = relationship("DbAmp", back_populates="monitors")
 
     __table_args__ = (
         UniqueConstraint("listener_type", "port", name="uq_monitor_listener_port"),

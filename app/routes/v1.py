@@ -24,7 +24,8 @@ from werkzeug.exceptions import HTTPException
 from ..db import session_scope
 from ..detect import DEFAULT_MIN_STEP, DEFAULT_WINDOW_MINUTES, MAX_WINDOW_MINUTES, pdf_meta, resolve_range
 from ..exports import render_overlay_pdf
-from ..models import ApiKey, Monitor, Reading, Show
+from ..dbamp import amp_view
+from ..models import ApiKey, DbAmp, Monitor, Reading, Show
 from ..notify import callback_url_problem, one_line
 from ..queries import PDF_MAX_POINTS, collect_overlay, compute_summary
 from ..shows import (
@@ -149,10 +150,14 @@ def index():
 
 @bp.route("/monitors")
 def monitors():
-    """Every monitor (sensor) with its latest reading."""
+    """Every monitor (sensor) with its latest reading. Amplifier monitors,
+    some 20 per amp, only with ?amps=1."""
+    q = select(Monitor).order_by(Monitor.name)
+    if request.args.get("amps") not in ("1", "true"):
+        q = q.where(Monitor.dbamp_id.is_(None))
     with session_scope() as s:
         out = []
-        for m in s.scalars(select(Monitor).order_by(Monitor.name)):
+        for m in s.scalars(q):
             is_log = m.kind == "log"
             # A log's lines have no value: looking for one would walk its whole history.
             last = s.execute(
@@ -172,6 +177,44 @@ def monitors():
                 "latest": latest,
             })
     return jsonify({"monitors": out})
+
+
+# ---------------------------------------------------------------------------
+# d&b amplifiers
+# ---------------------------------------------------------------------------
+
+def _amp_payload(a: DbAmp) -> dict:
+    v = amp_view(a, current_app.config["SPOT_AMPS"].snapshot(a.id))
+    out = {k: v[k] for k in ("id", "name", "description", "location", "host", "enabled", "model",
+                             "device_name", "serial", "status", "status_text")}
+    out["status_since"] = iso_local(v["status_since"])
+    out["last_seen"] = iso_local(v["last_seen_at"])
+    for k in ("connected", "standby", "preset", "preset_name", "preset_modified",
+              "fallback_active", "override_active", "channels"):
+        out[k] = v[k]
+    return out
+
+
+@bp.route("/amps")
+def amps_list():
+    """Every amplifier with its identity, status and channels; ?location= narrows."""
+    q = select(DbAmp).order_by(DbAmp.name)
+    if request.args.get("location"):
+        q = q.where(DbAmp.location == request.args["location"].strip())
+    with session_scope() as s:
+        return jsonify({"amps": [_amp_payload(a) for a in s.scalars(q)]})
+
+
+@bp.route("/amps/<int:amp_id>")
+def amp_by_id(amp_id: int):
+    """One amplifier, with the ids of its monitors (for /stats and /series)."""
+    with session_scope() as s:
+        a = s.get(DbAmp, amp_id)
+        if a is None:
+            abort(404, description="amplifier not found")
+        body = _amp_payload(a)
+        body["monitors"] = {m.dbamp_field: m.id for m in a.monitors}
+    return jsonify(body)
 
 
 # ---------------------------------------------------------------------------

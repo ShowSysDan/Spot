@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}{{ amp.name }} — Amplifier — Spot{% endblock %}
+{% block content %}
+{% set is_admin = not spot_auth or (spot_user and spot_user.is_admin) %}
+<div class="page-head">
+  <h1>{{ amp.name }} <span class="muted">{{ 'd&b ' ~ amp.model if amp.model else 'd&b amplifier' }}</span></h1>
+  <div class="page-tools">
+    {% if events %}<a class="button" href="{{ url_for('web.monitor_dashboard', mid=events.id) }}">Event log</a>{% endif %}
+    <span id="live-status" class="live-pill" title="Refreshes every 2 seconds while this tab is visible"><span class="dot"></span> live</span>
+  </div>
+</div>
+{% if amp.description %}<p class="muted">{{ amp.description }}</p>{% endif %}
+
+<dl class="meta">
+  <dt>Status</dt><dd><span id="status"></span> <span class="muted" id="status-detail"></span></dd>
+  <dt>Venue</dt><dd>{{ amp.location or '—' }}</dd>
+  <dt>Address</dt><dd><code>{{ amp.host }}{% if amp.port or amp.found_port %}:{{ amp.port or amp.found_port }}{% endif %}</code></dd>
+  <dt>Name on the amp</dt><dd id="device-name">{{ amp.device_name or '—' }}</dd>
+  <dt>Serial number</dt><dd id="serial">{{ amp.serial or ('not reported by this amp' if amp.model else '—') }}</dd>
+  <dt>AmpPreset</dt><dd id="preset">—</dd>
+  <dt>Connection</dt><dd id="link">—</dd>
+  <dt>Event log to syslog</dt>
+  <dd>{% if events and events.syslog_forward %}
+        {% if forward_address %}<span class="ok">on</span> → <code>{{ forward_address }}</code>
+        {% else %}<span class="off">on, but no server is set</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
+      {% else %}<span class="muted">off</span>{% endif %}</dd>
+  <dt>Uptime Kuma</dt>
+  <dd><code>{{ request.host_url }}health/amps/{{ amp.id }}</code> <span class="muted">answers 200 when OK, 503 otherwise</span>
+    {% if amp.kuma_push_url %}<div class="muted">also pushed to Uptime Kuma every 30 seconds</div>{% endif %}</dd>
+</dl>
+
+<div class="row">
+  {% if is_admin %}<a class="button" href="{{ url_for('web.amp_edit', aid=amp.id) }}">Edit</a>{% endif %}
+  <form method="post" action="{{ url_for('web.amp_toggle', aid=amp.id) }}" class="inline">
+    <button type="submit" class="button">{{ 'Disable' if amp.enabled else 'Enable' }}</button>
+  </form>
+  {% if is_admin %}
+  <form method="post" action="{{ url_for('web.amp_delete', aid=amp.id) }}" class="inline"
+        data-confirm="Delete &quot;{{ amp.name }}&quot; AND its {{ monitors|length }} monitor(s), with all their readings and its event log?">
+    <button type="submit" class="button danger-btn">Delete</button>
+  </form>
+  {% endif %}
+</div>
+
+<h2>Channels</h2>
+<div class="table-scroll">
+<table class="grid">
+  <thead><tr><th></th><th>Name</th><th>Mute</th><th class="num">Gain (dB)</th><th class="num" title="Headroom, as on the amp's level meter">Level (dB)</th>
+    <th>Input signal</th><th>Limiting</th><th>Clip</th><th>Error</th></tr></thead>
+  <tbody id="channels"></tbody>
+</table>
+</div>
+
+<h2>Latest events</h2>
+<ul class="events" id="recent"><li class="muted">—</li></ul>
+<p class="muted">Since Spot last started.{% if events %} Everything is in the
+  <a href="{{ url_for('web.monitor_dashboard', mid=events.id) }}">event log</a>.{% endif %}</p>
+
+<h2>Graphs and logs</h2>
+<table class="grid">
+  <thead><tr><th>Monitor</th><th>Records</th><th>Unit</th><th>Enabled</th><th></th></tr></thead>
+  <tbody>
+  {% for m in monitors %}
+    <tr>
+      <td><a href="{{ url_for('web.monitor_detail', mid=m.id) }}">{{ m.name }}</a></td>
+      <td>{{ m.field_label }}</td>
+      <td>{{ m.unit }}</td>
+      <td>{% if m.enabled %}<span class="ok">on</span>{% else %}<span class="off">off</span>{% endif %}</td>
+      <td class="actions"><a href="{{ url_for('web.monitor_dashboard', mid=m.id) }}">{{ 'Log' if m.is_log else 'Graph' }}</a>
+        {% if is_admin %}<a href="{{ url_for('web.monitor_edit', mid=m.id) }}">Edit</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<div class="row">
+  {% for key in amp.metrics %}
+  {% set ids = monitors|selectattr('dbamp_field', 'in', [key ~ '.A', key ~ '.B', key ~ '.C', key ~ '.D'])|map(attribute='id')|join(',') %}
+  {% if ids %}<a class="button" href="{{ url_for('web.reports', ids=ids) }}">All channels: {{ key }}</a>{% endif %}
+  {% endfor %}
+</div>
+
+<h2>Where this amplifier has been</h2>
+{% if not history %}<p class="muted">Nothing yet: filled in once the amp has answered.</p>
+{% else %}
+<div class="table-scroll">
+<table class="grid">
+  <thead><tr><th>In Spot as</th><th>Venue</th><th>IP</th><th>Model</th><th>Name on the amp</th><th>Serial</th><th>First seen</th><th>Last seen</th></tr></thead>
+  <tbody>
+  {% for h in history %}
+    <tr><td>{{ h.amp_name }}{% if not h.here %} <span class="muted">(another entry)</span>{% endif %}</td><td>{{ h.location or '—' }}</td>
+      <td><code>{{ h.ip }}</code></td><td>{{ h.model or '—' }}</td><td>{{ h.device_name or '—' }}</td><td>{{ h.serial or '—' }}</td>
+      <td>{{ h.first }}</td><td>{{ h.last }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+<script src="{{ url_for('static', filename='amps.js', v=spot_version) }}"></script>
+<script>
+(function () {
+  const esc = Spot.escapeHtml;
+  const set = (id, html) => { document.getElementById(id).innerHTML = html; };
+  const dash = '<span class="muted">—</span>';
+  function paint(a) {
+    set('status', SpotAmps.status(a));
+    set('status-detail', SpotAmps.detail(a));
+    set('preset', SpotAmps.preset(a) || dash);
+    if (a.device_name) set('device-name', esc(a.device_name));
+    if (a.serial) set('serial', esc(a.serial));
+    set('channels', a.channels.map(SpotAmps.channelRow).join(''));
+    const l = a.link;
+    let text = dash;
+    if (l && l.ready) {
+      text = `<span class="ok">connected</span> <span class="muted">since ${esc(l.connected_since)} · answers in ${esc(l.rtt_ms)} ms · ` +
+             `${esc(l.notifications)} updates received · ${esc(l.reconnects)} reconnects</span>`;
+      if (a.fallback_active) text += '<div class="amp-flag warn">Input fallback active</div>';
+      if (a.override_active) text += '<div class="amp-flag warn">Input override active</div>';
+    } else if (l) {
+      text = '<span class="off">not connected</span>' + (l.last_error ? ` <span class="muted">(${esc(l.last_error)})</span>` : '');
+    }
+    set('link', text);
+    if (l && l.recent.length) {
+      set('recent', l.recent.map(e => `<li><time>${esc(e.ts)}</time> ${esc(e.line)}</li>`).join(''));
+    }
+  }
+  async function tick() {
+    const res = await fetch({{ url_for('web.amp_live', aid=amp.id)|tojson }}, { cache: 'no-store' });
+    document.getElementById('live-status').classList.toggle('down', !res.ok);
+    if (res.ok) paint(await res.json());
+  }
+  Spot.poller(tick, 2000);
+})();
+</script>
+{% endblock %}

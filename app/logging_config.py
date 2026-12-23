@@ -93,17 +93,17 @@ CATEGORIES: tuple[Category, ...] = (
              "Malformed payloads at warning. At debug, every accepted reading (very busy).",
              ("spot.ingest", "spot.api"), "warning"),
     Category("ui", "Changes in the web UI",
-             "Monitors, shows, Modbus devices, Tempest stations, API keys, alert acknowledgements and settings "
+             "Monitors, shows, Modbus devices, Tempest stations, amplifiers, API keys, alert acknowledgements and settings "
              "created, changed or deleted — with the source IP.",
              ("spot.web",), "info"),
     Category("reports", "Show reports & webhooks",
              "Show report deliveries to callback URLs, alert webhook posts, and their failures.",
              ("spot.shows", "spot.notify"), "info"),
-    Category("inputs", "Listeners, Modbus, Tempest & QLab",
+    Category("inputs", "Listeners, Modbus, Tempest, QLab & amplifiers",
              "TCP/UDP and Tempest listeners starting, stopping or failing to bind; "
              "Modbus polling errors; Tempest messages that could not be read; QLab "
-             "answering or not; log forwarding problems.",
-             ("spot.listeners", "spot.modbus", "spot.tempest", "spot.qlab",
+             "answering or not; amplifiers changing status; log forwarding problems.",
+             ("spot.listeners", "spot.modbus", "spot.tempest", "spot.qlab", "spot.dbamp",
               "spot.logforward", "spot.portalloc"), "info"),
     Category("exports", "Exports",
              "CSV and PDF downloads (what and which range).",
