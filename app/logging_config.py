@@ -77,39 +77,39 @@ class Category:
 
 CATEGORIES: tuple[Category, ...] = (
     Category("alerts", "Alerts",
-             "Alert raised (warning) and recovered (info); notification failures.",
+             "Alerts raised (warning) and recovered (info), and notification errors.",
              ("spot.alerts",), "info"),
     Category("api", "API requests",
-             "One line per /api/v1 call — method, path, status, time taken, API key name and "
-             "source IP — plus shows created, changed or deleted through the API.",
+             "One line for each /api/v1 request: method, path, status, response time, API key name and "
+             "source IP. Also the shows that other systems make, change or delete through the API.",
              ("spot.api.access", "spot.api.v1"), "info"),
     Category("security", "Security",
-             "Sign-ins and sign-outs, failed or refused sign-ins, pages refused to "
-             "read-only users or non-administrators, sign-in unavailable, rejected or "
-             "disabled API keys, refused cross-site form posts, ingest from addresses "
-             "outside SPOT_INGEST_ALLOW, settings added to .env by an update.",
+             "Sign-ins, sign-outs, and incorrect or rejected sign-ins. Pages that Spot did not open for "
+             "read-only users or for users who are not administrators. Times when sign-in was not "
+             "available. Rejected or disabled API keys, and rejected cross-site form posts. Ingest "
+             "from addresses that are not in SPOT_INGEST_ALLOW. Settings that an update added to .env.",
              ("spot.security",), "info"),
     Category("ingest", "Data ingest",
-             "Malformed payloads at warning. At debug, every accepted reading (very busy).",
+             "Incorrect payloads at warning level. At debug level, all accepted readings (many lines).",
              ("spot.ingest", "spot.api"), "warning"),
     Category("ui", "Changes in the web UI",
-             "Monitors, shows, Modbus devices, Tempest stations, amplifiers, API keys, alert acknowledgements and settings "
-             "created, changed or deleted — with the source IP.",
+             "Items that a user makes, changes or deletes, with the source IP: monitors, shows, Modbus devices, "
+             "Tempest stations, amplifiers, API keys, alert acknowledgements and settings.",
              ("spot.web",), "info"),
     Category("reports", "Show reports & webhooks",
-             "Show report deliveries to callback URLs, alert webhook posts, and their failures.",
+             "Show reports sent to callback URLs, alert webhook posts, and their errors.",
              ("spot.shows", "spot.notify"), "info"),
     Category("inputs", "Listeners, Modbus, Tempest, QLab & amplifiers",
-             "TCP/UDP and Tempest listeners starting, stopping or failing to bind; "
-             "Modbus polling errors; Tempest messages that could not be read; QLab "
-             "answering or not; amplifiers changing status; log forwarding problems.",
+             "TCP/UDP and Tempest listeners that start, stop or cannot open their port. "
+             "Modbus poll errors. Tempest messages that Spot cannot read. QLab connections "
+             "that start or stop. Amplifier status changes. Log forwarding problems.",
              ("spot.listeners", "spot.modbus", "spot.tempest", "spot.qlab", "spot.dbamp",
               "spot.logforward", "spot.portalloc"), "info"),
     Category("exports", "Exports",
-             "CSV and PDF downloads (what and which range).",
+             "CSV and PDF downloads (the data and the range).",
              ("spot.data",), "info"),
     Category("system", "System",
-             "Start-up and shutdown, database schema, retention purges.",
+             "Start-up and shutdown, database schema, and data that the retention deletes.",
              ("spot", "spot.db", "spot.janitor", "app"), "info"),
 )
 CATEGORY_KEYS = tuple(c.key for c in CATEGORIES)
@@ -231,7 +231,7 @@ class SyslogSender(logging.Handler):
     def _connect(self) -> None:
         if self._local:
             if not os.path.exists(self.address):
-                raise OSError(f"{self.address} does not exist (is rsyslog / journald running?)")
+                raise OSError(f"{self.address} is not there (make sure that rsyslog / journald operates)")
             last = None
             for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
                 s = socket.socket(socket.AF_UNIX, kind)
@@ -245,7 +245,7 @@ class SyslogSender(logging.Handler):
             raise last or OSError("cannot connect")
         host, _, port = self.address.rpartition(":")
         if not host or not port.isdigit():
-            raise OSError("remote syslog address must look like host:port (e.g. loghost:514)")
+            raise OSError("the remote syslog address must have the format host:port (for example, loghost:514)")
         host = host.strip("[]")
         if self.protocol == "tcp":
             self._sock = socket.create_connection((host, int(port)), timeout=5)
@@ -289,7 +289,7 @@ class SyslogSender(logging.Handler):
             self._drop_socket()
         if self._sock is None:
             if not force and time.monotonic() < self._retry_at:
-                raise OSError(self.last_error or "syslog destination unreachable; retrying shortly")
+                raise OSError(self.last_error or "Spot cannot connect to the syslog destination and will try again")
             try:
                 self._connect()
             except OSError:
@@ -505,10 +505,10 @@ def send_test_message() -> str | None:
     Returns None on success or the error."""
     h: SyslogSender | None = _state["syslog"]
     if h is None:
-        return _state["syslog_error"] or "syslog is turned off"
+        return _state["syslog_error"] or "syslog is off"
     before = h.failed
     rec = logging.LogRecord("spot", logging.WARNING, __file__, 0,
-                            "Spot syslog test message — if you can read this, syslog works.",
+                            "Spot syslog test message. If you can read this, syslog operates correctly.",
                             None, None)
     rec.src = ""
     rec.src_suffix = ""

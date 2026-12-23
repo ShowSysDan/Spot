@@ -4,7 +4,7 @@
   <input list="locations" type="text" name="location" maxlength="120" value="{{ cur('location', '') }}"
          placeholder="e.g. Walt Disney Theater">
   <datalist id="locations">{% for loc in locations %}<option value="{{ loc }}">{% endfor %}</datalist>
-  <small class="muted">Amplifiers are grouped by venue. Its monitors get the same location.</small>
+  <small class="muted">Spot shows the amplifiers in groups by venue. The monitors of the amplifier get the same location.</small>
 </label>
 <fieldset class="group">
   <legend>Graphs for each channel</legend>
@@ -14,19 +14,20 @@
       <span>{{ m.label }} <span class="muted">— {{ m.note }}</span></span></label>
     {% endfor %}
   </div>
-  <small class="muted">Spot makes one monitor per channel ({{ channels|join(', ') }}) for each. An event log (status, mutes,
-    clips, presets, errors) and a status graph always come with the amp. Unticking one later stops recording and keeps its history.</small>
+  <small class="muted">For each graph that you select, Spot makes one monitor for each channel ({{ channels|join(', ') }}).
+    Spot always makes an event log (status, mutes, clips, presets, errors) and a status graph for the amp.
+    If you clear a checkbox subsequently, Spot stops the monitors for that graph but keeps their history.</small>
   <div class="form-row">
     <label>Store values every (seconds)
       <input type="number" name="interval_seconds" min="{{ min_interval }}" max="{{ max_interval }}" value="{{ cur('interval_seconds', default_interval) }}">
     </label>
     <label>Keep data for (days)
       <input type="number" name="retention_days" min="1" value="{{ cur('retention_days', '') }}"
-             placeholder="{% if default_retention %}blank = default ({{ default_retention }}d){% else %}blank = keep forever{% endif %}">
+             placeholder="{% if default_retention %}empty = use default ({{ default_retention }}d){% else %}empty = no time limit{% endif %}">
     </label>
   </div>
-  <small class="muted">The amp pushes changes by itself; this only limits how often they are written down. Clips between two
-    writes are still counted, and mutes and errors are logged as they happen.</small>
+  <small class="muted">The amp sends its changes without a request from Spot. This interval is only a limit on how frequently Spot stores them.
+    Spot also counts the clips that occur between two stored values. Spot logs mutes and errors immediately when they occur.</small>
 </fieldset>
 <fieldset class="group">
   <legend>Status and events</legend>
@@ -37,8 +38,8 @@
   <label class="checkbox"><input type="checkbox" name="syslog_forward" {% if on('syslog_forward', False) %}checked{% endif %}>
     Send events to the syslog server</label>
   <small class="muted">
-    {% if forward_address %}Events go to <code>{{ forward_address }}</code> with the amp's name as the host name and app <code>dbamp</code>.
-    {% else %}<span class="off">No syslog server is set yet</span> — add one on
+    {% if forward_address %}Spot sends the events to <code>{{ forward_address }}</code>. The host name is the name of the amp, and the app is <code>dbamp</code>.
+    {% else %}<span class="off">There is no syslog server</span> — set one on
     <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>.{% endif %}</small>
 </fieldset>
 <label class="checkbox"><input type="checkbox" name="enabled" {% if on('enabled', True) %}checked{% endif %}> Enabled</label>

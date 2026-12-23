@@ -35,7 +35,7 @@ def _answer(ok: bool, body: dict):
 def _broken(e: Exception):
     """Whatever stops the check from being made is itself "not healthy"."""
     log.error("health check failed: %s", " ".join(str(e).split())[:300])
-    return _answer(False, {"status": "FAULT", "message": "Spot's database can't be reached"})
+    return _answer(False, {"status": "FAULT", "message": "Spot cannot connect to its database"})
 
 
 @bp.route("")
@@ -85,7 +85,7 @@ def amps():
     states = [_state(*r) for r in _rows(*where)]
     if not states:
         # A misspelt venue must not look healthy.
-        body = jsonify({"status": "UNKNOWN", "message": "no enabled amplifiers here"})
+        body = jsonify({"status": "UNKNOWN", "message": "There are no enabled amplifiers here"})
         return body, 404
     # One just added, and not heard from yet, isn't a problem of its venue.
     bad = [x for x in states if x["status"] not in ("OK", "STARTING")]
@@ -101,6 +101,6 @@ def amps():
 def amp(amp_id: int):
     rows = _rows(DbAmp.id == amp_id)
     if not rows:
-        return jsonify({"status": "UNKNOWN", "message": "no such amplifier"}), 404
+        return jsonify({"status": "UNKNOWN", "message": "There is no amplifier with this ID"}), 404
     state = _state(*rows[0])
     return _answer(state["status"] == "OK", state)

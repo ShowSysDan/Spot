@@ -5,13 +5,13 @@
   <h1>Reports</h1>
 </div>
 <p class="muted">
-  Pick one or more monitors and a time range, preview them on a shared chart, then download a
-  branded <strong>PDF report</strong> or the raw readings as <strong>CSV</strong>.
-  Monitors with the same unit share a Y axis.
+  Select one or more monitors and a time range. Click Preview to show them on one graph.
+  Then download a branded <strong>PDF report</strong> or the raw readings as <strong>CSV</strong>.
+  Monitors with the same unit use the same Y axis.
 </p>
 
 {% if not monitors %}
-  <p>No monitors yet. <a href="{{ url_for('web.monitor_new') }}">Add one</a>.</p>
+  <p>There are no monitors. <a href="{{ url_for('web.monitor_new') }}">Add a monitor</a>.</p>
 {% else %}
 <div class="report-layout">
   <aside class="card picker">
@@ -56,14 +56,14 @@
       </select>
       {% endif %}
       <button type="button" id="btn-save-show" class="button">Save as show…</button>
-      <label class="detect-toggle" title="Look near the start and end for the real curtain-up / curtain-down in the sound levels, and report on that instead">
+      <label class="detect-toggle" title="Spot looks near the start and the end for the actual curtain-up and curtain-down in the sound levels. The report then uses these times.">
         <input type="checkbox" id="detect"> Find actual start/end within
         <select id="detect-window" aria-label="Search window">
           <option value="5">±5 min</option><option value="10">±10 min</option>
           <option value="15" selected>±15 min</option><option value="20">±20 min</option><option value="30">±30 min</option>
         </select>
       </label>
-      <label class="detect-toggle" title="Mark label-only readings (events) on the chart and in the PDF. Turn off for a sensor that tags every reading.">
+      <label class="detect-toggle" title="Show an event marker on the graph and in the PDF for each reading that has only a label (an event). If a sensor puts a label on all readings, clear this checkbox.">
         <input type="checkbox" id="show-events" checked> Event markers
       </label>
     </div>
@@ -79,7 +79,7 @@
       <button type="button" data-preset="week">This week</button>
     </div>
     <p class="muted tz-note">Times are US Eastern, 24-hour.</p>
-    <p class="muted" id="hint">Select at least one monitor to preview.</p>
+    <p class="muted" id="hint">To see a preview, select one or more monitors.</p>
 
     <div class="chart-wrap"><canvas id="chart"></canvas></div>
     <p class="muted" id="bucket-note"></p>
@@ -87,12 +87,12 @@
     <table class="grid" id="summary" hidden>
       <thead><tr><th>Monitor</th><th>Unit</th><th class="num">Samples</th>
         <th class="num">Min</th><th class="num">Max</th><th class="num">Average</th>
-        <th class="num acoustic" title="Energy-equivalent level">Leq</th><th class="num acoustic" title="Level exceeded 10% of the time">L10</th>
-        <th class="num acoustic" title="Level exceeded 90% of the time">L90</th><th class="num">Events</th></tr></thead>
+        <th class="num acoustic" title="Energy-equivalent level">Leq</th><th class="num acoustic" title="The level was higher than this value for 10% of the time">L10</th>
+        <th class="num acoustic" title="The level was higher than this value for 90% of the time">L90</th><th class="num">Events</th></tr></thead>
       <tbody></tbody>
     </table>
-    <p class="muted" id="color-note"><span id="color-hint" hidden>Click a colour square to change that line in this report and its PDF.</span>
-      <button type="button" class="link" id="reset-colors" hidden>Reset colours</button></p>
+    <p class="muted" id="color-note"><span id="color-hint" hidden>To change the color of a line in this report and its PDF, click its color square.</span>
+      <button type="button" class="link" id="reset-colors" hidden>Reset colors</button></p>
     <div id="summary-legend" hidden>
       {% set legend_keys = ['count', 'min', 'max', 'avg', 'leq', 'l10', 'l90', 'events'] %}
       {% include '_stat_legend.html' %}
@@ -169,7 +169,7 @@
     const span = new Date(Spot.toIso(form.end.value)) - new Date(Spot.toIso(form.start.value));
     const n = selectedIds().length;
     return Spot.busy(document.querySelector('.chart-wrap'), preview, {
-      label: `Crunching ${Spot.rangeWords(span)} of readings for ${n} monitor${n === 1 ? '' : 's'}…`,
+      label: `Wait. Spot loads ${Spot.rangeWords(span)} of readings for ${n} monitor${n === 1 ? '' : 's'}…`,
       buttons: [form.querySelector('button.primary')],
     });
   }
@@ -226,18 +226,18 @@
     });
     const secs = [...new Set(j.monitors.map(m => m.bucket_seconds).filter(Boolean))].sort((a, b) => a - b);
     document.getElementById('bucket-note').textContent = secs.length
-      ? `Long range: lines are ${secs.map(Spot.fmtDuration).join(' / ')} averages; the shaded band behind each line is its min–max, so short peaks still show. Statistics and exports use every reading.`
+      ? `Long range: the lines show ${secs.map(Spot.fmtDuration).join(' / ')} averages. The shaded band behind each line shows its minimum to maximum, thus you can see short peaks. Statistics and exports use all readings.`
       : '';
     const info = document.getElementById('detect-info');
     info.hidden = !det;
-    info.textContent = det ? Spot.describeDetection(det) + '. Statistics, PDF and CSV cover the actual range.' : '';
+    info.textContent = det ? Spot.describeDetection(det) + '. The statistics, the PDF and the CSV use the actual range.' : '';
 
     const tbody = document.querySelector('#summary tbody');
     tbody.innerHTML = j.monitors.map((m, i) => {
       const s = m.summary || {};
       const f = v => Spot.escapeHtml(Spot.fmtValue(v));
       const c = Spot.escapeHtml(m.color || COLORS[i % COLORS.length]);
-      return `<tr><td><input type="color" class="swatch-input" data-id="${m.id}" value="${c}" title="Change this line's colour in the report" aria-label="Colour for ${Spot.escapeHtml(m.name)}">
+      return `<tr><td><input type="color" class="swatch-input" data-id="${m.id}" value="${c}" title="Change the color of this line in the report" aria-label="Color for ${Spot.escapeHtml(m.name)}">
         <a href="/monitors/${m.id}">${Spot.escapeHtml(m.name)}</a></td><td>${Spot.escapeHtml(m.unit)}</td>
         <td class="num">${Spot.fmtInt(s.count)}</td><td class="num">${f(s.min)}</td>
         <td class="num">${f(s.max)}</td><td class="num">${f(s.avg)}</td>

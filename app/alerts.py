@@ -157,7 +157,7 @@ def evaluate(now: datetime | None = None) -> list[AlertEvent]:
                 continue
             for a in by_kind.values():
                 a.cleared_at = now
-                a.message = (a.message or "") + " (alerting turned off)"
+                a.message = (a.message or "") + " (alerts are off)"
                 m = a.monitor
                 ev = _event("cleared", a, m, m.location, None)
                 ev.quiet = True

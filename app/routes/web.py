@@ -84,13 +84,13 @@ def _same_origin_posts():
     # Modern browsers say outright where a request came from.
     if request.headers.get("Sec-Fetch-Site", "").lower() == "cross-site":
         security_log.warning("refused cross-site %s %s (Sec-Fetch-Site)", request.method, request.path)
-        abort(403, description="Cross-site form submissions are not allowed.")
+        abort(403, description="Spot does not accept forms from a different site.")
     source = request.headers.get("Origin") or request.headers.get("Referer")
     if not source:
         return None
     if source == "null" or urlsplit(source).netloc.lower() != request.host.lower():
         security_log.warning("refused cross-site %s %s from origin=%s", request.method, request.path, source)
-        abort(403, description="Cross-site form submissions are not allowed.")
+        abort(403, description="Spot does not accept forms from a different site.")
     return None
 
 
@@ -120,8 +120,8 @@ def _form_view(fn):
         except IntegrityError as e:
             log.warning("form save refused by database constraint path=%s: %s",
                         request.path, one_line(str(e.orig) if e.orig else str(e))[:300])
-            flash("That clashes with something that already exists "
-                  "(names must be unique). Nothing was saved.", "error")
+            flash("Some of this data is the same as the data of a different item "
+                  "(each name must be different). Spot did not save the changes.", "error")
         return redirect(request.url)
     return wrapper
 
@@ -337,7 +337,7 @@ def monitor_delete(mid: int):
     _tempest().refresh(station_id)
     _amps().refresh(amp_id)
     logforward.reload()
-    flash("Monitor deleted.", "success")
+    flash("Spot deleted the monitor.", "success")
     return redirect(url_for("web.index"))
 
 
@@ -359,7 +359,7 @@ def monitor_toggle(mid: int):
     _tempest().refresh(info["tempest_station_id"])
     _amps().refresh(info["dbamp_id"])
     logforward.reload()
-    flash(f"{info['name']} {'enabled' if info['enabled'] else 'disabled'}.", "success")
+    flash(f"{info['name']} is {'enabled' if info['enabled'] else 'disabled'}.", "success")
     return redirect(_safe_next() or url_for("web.index"))
 
 
@@ -574,14 +574,14 @@ def _save_alert_action(aid: int | None):
     name = _form_str("name")[:120]
     protocol = _form_str("protocol", "http")
     kind = _form_str("kind") or None
-    monitor_id = _form_int("monitor_id", None, "Invalid monitor.")
-    _check(bool(name), "Name is required.")
-    _check(protocol in alert_actions.PROTOCOLS, "Protocol must be HTTP, TCP or UDP.")
-    _check(kind is None or kind in ALERT_KINDS, "Invalid alert type.")
-    retries_err = "Retries must be 0–10."
+    monitor_id = _form_int("monitor_id", None, "The selected monitor is not correct.")
+    _check(bool(name), "Type a name.")
+    _check(protocol in alert_actions.PROTOCOLS, "The protocol must be HTTP, TCP or UDP.")
+    _check(kind is None or kind in ALERT_KINDS, "The alert type is not correct.")
+    retries_err = "The number of retries must be 0–10."
     retries = _form_int("retries", "0", retries_err)
     _check(0 <= retries <= 10, retries_err)
-    delay_err = "Retry delay must be 1–3600 seconds."
+    delay_err = "The time between tries must be 1–3600 seconds."
     retry_delay = _form_int("retry_delay_seconds", "10", delay_err)
     _check(1 <= retry_delay <= 3600, delay_err)
 
@@ -590,21 +590,21 @@ def _save_alert_action(aid: int | None):
     host = port = raise_url = clear_url = None
     http_method = _form_str("http_method", "POST").upper()
     if protocol == "http":
-        _check(http_method in alert_actions.HTTP_METHODS, "Invalid HTTP method.")
+        _check(http_method in alert_actions.HTTP_METHODS, "The HTTP method is not correct.")
         raise_url = _form_str("raise_url") or None
         clear_url = _form_str("clear_url") or None
-        _check(bool(raise_url), "A URL to call when the alert is raised is required.")
+        _check(bool(raise_url), "Type a URL in “URL when raised”.")
         for url in (raise_url, clear_url):
             parts = urlsplit(url or "http://x")
             _check(parts.scheme in ("http", "https") and bool(parts.hostname),
                    f"{url} is not an http(s) URL with a host.")
     else:
         host = _form_str("host") or None
-        port_err = "Port must be 1–65535."
+        port_err = "The port must be 1–65535."
         port = _form_int("port", "", port_err)
-        _check(bool(host), "Host is required.")
+        _check(bool(host), "Type a host.")
         _check(1 <= port <= 65535, port_err)
-        _check(bool(raise_payload), "A message to send when the alert is raised is required.")
+        _check(bool(raise_payload), "Type a message in “Message when raised”.")
 
     fields = dict(name=name, protocol=protocol, kind=kind, monitor_id=monitor_id or None,
                   host=host, port=port, http_method=http_method,
@@ -613,7 +613,7 @@ def _save_alert_action(aid: int | None):
                   retries=retries, retry_delay_seconds=retry_delay,
                   enabled=bool(request.form.get("enabled")))
     with session_scope() as s:
-        _check(not monitor_id or s.get(Monitor, monitor_id) is not None, "Invalid monitor.")
+        _check(not monitor_id or s.get(Monitor, monitor_id) is not None, "The selected monitor is not correct.")
         if aid is None:
             a = AlertAction(**fields)
             s.add(a)
@@ -624,7 +624,7 @@ def _save_alert_action(aid: int | None):
                 setattr(a, k, v)
         log.info("alert action %s: %s id=%d %s", "created" if aid is None else "updated",
                  a.name, a.id, alert_actions.target(a))
-    flash("Alert action saved.", "success")
+    flash("Spot saved the alert action.", "success")
     return redirect(url_for("web.alerts") + "#actions")
 
 
@@ -644,7 +644,7 @@ def alert_action_delete(aid: int):
         if a:
             log.info("alert action deleted: %s id=%d", a.name, aid)
             s.delete(a)
-    flash("Alert action deleted.", "success")
+    flash("Spot deleted the alert action.", "success")
     return redirect(url_for("web.alerts") + "#actions")
 
 
@@ -658,7 +658,7 @@ def alert_action_test(aid: int):
         s.expunge(a)
     res = alert_actions.send(a, state, ctx)
     if res.skipped:
-        flash(f"{a.name}: no {'clear' if state == 'cleared' else 'raise'} request is set.", "error")
+        flash(f"{a.name} has no {'clear' if state == 'cleared' else 'raise'} request.", "error")
     else:
         alert_actions.record(a.id, f"test {state}: {res.detail if res.ok else 'failed — ' + res.detail}")
         log.info("alert action test %s: %s %s → %s", a.name, state,
@@ -745,32 +745,32 @@ def _form_ts(name: str, label: str) -> datetime:
     the raw datetime-local value read as server-local time."""
     raw_iso = _form_str(f"{name}_iso")
     raw = raw_iso or _form_str(name)
-    _check(bool(raw), f"{label} is required.")
+    _check(bool(raw), f"Set the date and time in “{label}”.")
     try:
         if raw_iso:
             return parse_iso_ts(raw_iso)
         return local_naive_to_utc(datetime.fromisoformat(raw).replace(tzinfo=None))
     except ValueError:
-        raise _FormError(f"{label} is not a valid date and time.") from None
+        raise _FormError(f"“{label}” is not a correct date and time.") from None
 
 
 @_form_view
 def _save_show(sid: int | None):
     name = one_line(_form_str("name"))
-    _check(bool(name), "Name is required.")
+    _check(bool(name), "Type a name.")
     starts_at = _form_ts("start", "Start")
     ends_at = _form_ts("end", "End")
-    _check(ends_at > starts_at, "End must be after start.")
+    _check(ends_at > starts_at, "The end must be after the start.")
     _check((ends_at - starts_at).total_seconds() <= MAX_SHOW_SECONDS,
-           "A show can be at most 7 days long.")
+           "The maximum length of a show is 7 days.")
     ids = [int(x) for x in request.form.getlist("ids") if x.isdigit()]
-    _check(bool(ids), "Pick at least one monitor.")
+    _check(bool(ids), "Select a minimum of one monitor.")
     callback = _form_str("callback_url") or None
-    window = _form_int("detect_window_minutes", "15", "Search window must be a whole number of minutes.")
-    _check(1 <= window <= 60, "Search window must be 1–60 minutes.")
-    min_step = _form_float("detect_min_step", "Minimum step must be a number.") or 6.0
-    _check(0.5 <= min_step <= 60, "Minimum step must be 0.5–60 dB.")
-    ref = _form_int("detect_monitor_id", None, "Invalid reference monitor.")
+    window = _form_int("detect_window_minutes", "15", "The search window must be an integer (minutes).")
+    _check(1 <= window <= 60, "The search window must be 1–60 minutes.")
+    min_step = _form_float("detect_min_step", "The minimum level change must be a number.") or 6.0
+    _check(0.5 <= min_step <= 60, "The minimum level change must be 0.5–60 dB.")
+    ref = _form_int("detect_monitor_id", None, "The monitor in “Listen to” is not correct.")
     problem = callback_url_problem(callback, current_app.config["SPOT"]) if callback else None
     _check(problem is None, (problem or "").replace("callback_url", "Callback URL"))
     with session_scope() as s:
@@ -795,7 +795,7 @@ def _save_show(sid: int | None):
         log.info("show %s: %s id=%d %s → %s monitors=%s",
                  "created" if sid is None else "updated", show.name, show.id,
                  starts_at.isoformat(), ends_at.isoformat(), ids)
-    flash("Show saved.", "success")
+    flash("Spot saved the show.", "success")
     return redirect(url_for("web.show_detail", sid=new_id))
 
 
@@ -826,7 +826,7 @@ def show_report(sid: int):
 @bp.route("/shows/<int:sid>/deliver", methods=["POST"])
 def show_deliver(sid: int):
     err = deliver_show(current_app.config["SPOT"], sid, manual=True)
-    flash(f"Sending the report failed: {err}" if err else "Report sent.",
+    flash(f"Spot did not send the report: {err}" if err else "Spot sent the report.",
           "error" if err else "success")
     return redirect(url_for("web.show_detail", sid=sid))
 
@@ -838,7 +838,7 @@ def show_delete(sid: int):
         if show:
             log.info("show deleted: %s id=%d", show.name, sid)
             s.delete(show)
-    flash("Show deleted.", "success")
+    flash("Spot deleted the show.", "success")
     return redirect(url_for("web.shows"))
 
 
@@ -852,7 +852,7 @@ def api_keys():
     if request.method == "POST":
         name = _form_str("name")[:120]
         if not name:
-            flash("Give the key a name, e.g. the system that will use it.", "error")
+            flash("Give the key a name, for example, the name of the system that will use it.", "error")
             return redirect(url_for("web.api_keys"))
         # Shown exactly once, in this response — never flashed, because flash
         # messages live in the (signed, not encrypted) session cookie.
@@ -886,7 +886,7 @@ def api_key_delete(kid: int):
         if k:
             log.info("API key deleted: %s", k.name)
             s.delete(k)
-    flash("API key deleted.", "success")
+    flash("Spot deleted the API key.", "success")
     return redirect(url_for("web.api_keys"))
 
 
@@ -909,9 +909,9 @@ def logging_settings():
                  settings.syslog_address, settings.syslog_facility, settings.syslog_tag,
                  ",".join(f"{k}={v}" for k, v in settings.levels.items()))
         if err:
-            flash(f"Settings saved, but syslog isn't working: {err}", "error")
+            flash(f"Spot saved the settings, but syslog does not operate: {err}", "error")
         else:
-            flash("Logging settings saved and applied.", "success")
+            flash("Spot saved and applied the logging settings.", "success")
         return redirect(url_for("web.logging_settings"))
 
     level = request.args.get("level", "debug")
@@ -938,10 +938,10 @@ def logging_forward():
     protocol = _form_str("forward_protocol", "udp").lower()
     facility = _form_str("forward_facility", "local1").lower()
     if protocol not in ("udp", "tcp") or facility not in logcfg.FACILITIES:
-        flash("Unknown transport or facility.", "error")
+        flash("The transport or the facility is unknown.", "error")
     elif address and (re.fullmatch(r"\[?[A-Za-z0-9_.:-]+\]?:\d{1,5}", address) is None
                       or logforward.address_problem(address)):
-        flash("Forwarding destination must look like host:port (e.g. fetchlog:514), or be blank"
+        flash("The syslog server must have the format host:port (for example, fetchlog:514), or be empty"
               + (f": {logforward.address_problem(address)}." if logforward.address_problem(address) else "."),
               "error")
     else:
@@ -949,7 +949,7 @@ def logging_forward():
         logforward.reload()
         log.info("log forwarding changed: %s %s facility=%s",
                  protocol, address or "(off)", facility)
-        flash("Log forwarding saved." if address else "Log forwarding turned off.", "success")
+        flash("Spot saved the log forwarding settings." if address else "Log forwarding is off.", "success")
     return redirect(url_for("web.logging_settings") + "#forward")
 
 
@@ -959,17 +959,17 @@ def _logging_form() -> "logcfg.LogSettings":
     protocol = _form_str("syslog_protocol", "udp").lower()
     facility = _form_str("syslog_facility", "local0").lower()
     tag = _form_str("syslog_tag", "spot")
-    _check(protocol in ("udp", "tcp"), "Transport must be UDP or TCP.")
-    _check(facility in logcfg.FACILITIES, "Unknown syslog facility.")
+    _check(protocol in ("udp", "tcp"), "The transport must be UDP or TCP.")
+    _check(facility in logcfg.FACILITIES, "The syslog facility is unknown.")
     _check(re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", tag) is not None,
-           "App name: 1–32 letters, digits, '.', '_' or '-' (no spaces).")
-    _check(not enabled or bool(address), "Enter a syslog destination, or turn syslog off.")
+           "The app name must have 1–32 letters, digits, '.', '_' or '-' (no spaces).")
+    _check(not enabled or bool(address), "Type a syslog destination, or disable syslog.")
     _check(not address or address.startswith("/") or re.fullmatch(r"\[?[A-Za-z0-9_.:-]+\]?:\d{1,5}", address) is not None,
-           "Destination must be a local socket path (/dev/log) or host:port (loghost:514).")
+           "The destination must be a local socket path (/dev/log) or host:port (loghost:514).")
     levels = {}
     for c in logcfg.CATEGORIES:
         v = _form_str(f"level_{c.key}", c.default)
-        _check(v in logcfg.LEVELS, f"Unknown level for {c.label}.")
+        _check(v in logcfg.LEVELS, f"The level for {c.label} is unknown.")
         levels[c.key] = v
     return logcfg.LogSettings(syslog_enabled=enabled, syslog_address=address,
                               syslog_protocol=protocol, syslog_facility=facility,
@@ -979,8 +979,8 @@ def _logging_form() -> "logcfg.LogSettings":
 @bp.route("/setup/logging/test", methods=["POST"])
 def logging_test():
     err = logcfg.send_test_message()
-    flash(f"Test message failed: {err}" if err else
-          "Test message sent to syslog — look for “Spot syslog test message”.",
+    flash(f"Test message error: {err}" if err else
+          "Spot sent a test message to syslog. Look for “Spot syslog test message”.",
           "error" if err else "success")
     return redirect(url_for("web.logging_settings"))
 
@@ -989,8 +989,8 @@ def logging_test():
 def logging_reset():
     err = logcfg.reset_to_env(current_app.config["SPOT"])
     log.info("logging settings reset to .env defaults")
-    flash(f"Back to the .env settings, but syslog isn't working: {err}" if err
-          else "Back to the .env settings.", "error" if err else "success")
+    flash(f"Spot uses the .env settings again, but syslog does not operate: {err}" if err
+          else "Spot uses the .env settings again.", "error" if err else "success")
     return redirect(url_for("web.logging_settings"))
 
 
@@ -1005,7 +1005,7 @@ def units_settings():
         chosen += [u.strip() for u in request.form.get("add", "").split(",")]
         units.save([u for u in chosen if u and len(u) <= 32])
         log.info("sound units changed: %s", ", ".join(units.saved_units()) or "(none)")
-        flash("Sound units saved.", "success")
+        flash("Spot saved the sound units.", "success")
         return redirect(url_for("web.units_settings"))
     with session_scope() as s:
         in_use = dict(s.execute(
@@ -1021,7 +1021,7 @@ def units_settings():
 def units_reset():
     units.reset()
     log.info("sound units reset to default (units starting with dB)")
-    flash("Back to the default: every unit starting with “dB” is a sound unit.", "success")
+    flash("Spot uses the default again: all units that start with “dB” are sound units.", "success")
     return redirect(url_for("web.units_settings"))
 
 
@@ -1057,11 +1057,11 @@ def setup():
 def setup_test_webhook():
     cfg = current_app.config["SPOT"]
     if not cfg.alert_webhook_url:
-        flash("No alert webhook configured (set SPOT_ALERT_WEBHOOK_URL).", "error")
+        flash("There is no alert webhook. Set SPOT_ALERT_WEBHOOK_URL.", "error")
     else:
         err = post_json(cfg.alert_webhook_url, {"event": "test", "message": "Test from Spot"})
         log.info("test webhook sent to %s: %s", cfg.alert_webhook_url, err or "ok")
-        flash(f"Webhook failed: {err}" if err else "Test webhook delivered.",
+        flash(f"Webhook error: {err}" if err else "Spot sent the test webhook.",
               "error" if err else "success")
     return redirect(url_for("web.setup"))
 
@@ -1083,10 +1083,10 @@ def monitor_purge(mid: int):
         name = m.name
         eff = effective_retention(m.retention_days, cfg.default_retention_days)
     if not eff:
-        flash("No retention policy in effect (set per-monitor days or SPOT_DEFAULT_RETENTION_DAYS).", "error")
+        flash("No retention applies to this monitor. Set the days for the monitor, or set SPOT_DEFAULT_RETENTION_DAYS.", "error")
         return redirect(url_for("web.monitor_detail", mid=mid))
     deleted = purge_monitor(mid, name, eff)
-    flash(f"Purged {deleted} reading(s) older than {eff} day(s).", "success")
+    flash(f"Spot deleted {deleted} reading(s) from before the last {eff} day(s).", "success")
     return redirect(url_for("web.monitor_detail", mid=mid))
 
 
@@ -1096,7 +1096,7 @@ def monitor_clear_data(mid: int):
         m = get_monitor_or_404(s, mid)
         name = m.name
     deleted = clear_monitor(mid, name)
-    flash(f"Deleted all {deleted} reading(s) for {name}. Monitor kept.", "success")
+    flash(f"Spot deleted all {deleted} reading(s) for {name}. Spot kept the monitor.", "success")
     return redirect(url_for("web.monitor_detail", mid=mid))
 
 
@@ -1203,7 +1203,7 @@ def modbus_delete(did: int):
             log.info("modbus device deleted: %s id=%d (cascaded %d monitor(s))",
                      d.name, did, len(d.monitors))
             s.delete(d)
-    flash("Modbus device deleted.", "success")
+    flash("Spot deleted the Modbus device.", "success")
     return redirect(url_for("web.modbus_list"))
 
 
@@ -1226,9 +1226,9 @@ def modbus_toggle(did: int):
 def modbus_poll_now(did: int):
     regs, err = poll_now(did)
     if err:
-        flash(f"Poll failed: {err}", "error")
+        flash(f"Poll error: {err}", "error")
     else:
-        flash(f"Read {len(regs)} register(s): {regs}", "success")
+        flash(f"Spot read {len(regs)} register(s): {regs}", "success")
     return redirect(url_for("web.modbus_detail", did=did))
 
 
@@ -1359,7 +1359,7 @@ def tempest_delete(sid: int):
             log.info("tempest station deleted: %s id=%d (cascaded %d monitor(s))",
                      st.name, sid, len(st.monitors))
             s.delete(st)
-    flash("Tempest station deleted.", "success")
+    flash("Spot deleted the Tempest station.", "success")
     return redirect(url_for("web.tempest_list"))
 
 
@@ -1385,22 +1385,22 @@ def _save_tempest_station(sid: int | None):
     description = _form_str("description") or None
     serials = ", ".join(sorted(tempest.parse_serials(_form_str("serials")))) or None
     enabled = bool(request.form.get("enabled"))
-    port_err = "UDP port must be a whole number from 1 to 65535."
+    port_err = "The UDP port must be an integer from 1 to 65535."
     port = _form_int("port", str(tempest.DEFAULT_PORT), port_err)
-    _check(bool(name), "Name is required.")
+    _check(bool(name), "Type a name.")
     _check(1 <= port <= 65535, port_err)
-    _check(port != cfg.web_port, f"Port {port} is Spot's own web port.")
+    _check(port != cfg.web_port, f"Port {port} is the web port of Spot.")
     _check(not (PORT_RANGE_START <= port <= PORT_RANGE_END),
-           f"Ports {PORT_RANGE_START}–{PORT_RANGE_END} are reserved for TCP/UDP monitors.")
+           f"Spot keeps ports {PORT_RANGE_START}–{PORT_RANGE_END} for TCP/UDP monitors.")
 
     with session_scope() as s:
         clash = s.scalar(select(TempestStation).where(
             TempestStation.port == port, TempestStation.id != (sid or 0)))
-        _check(clash is None, f"Port {port} is already used by Tempest station “{clash.name}”."
+        _check(clash is None, f"Tempest station “{clash.name}” uses port {port}."
                if clash else "")
         taken = s.scalar(select(Monitor).where(
             Monitor.listener_type == "udp", Monitor.port == port))
-        _check(taken is None, f"Port {port} is already used by UDP monitor “{taken.name}”."
+        _check(taken is None, f"UDP monitor “{taken.name}” uses port {port}."
                if taken else "")
         old = tempest_station_view(get_tempest_station_or_404(s, sid)) if sid is not None else None
 
@@ -1411,7 +1411,7 @@ def _save_tempest_station(sid: int | None):
     if not can_bind(port, "udp"):
         if old is not None and old["enabled"]:
             _tempest().start_station(old["id"], old["name"], old["port"], old["serials"])
-        raise _FormError(f"UDP port {port} is in use by another program on this server.")
+        raise _FormError(f"Different software on this server uses UDP port {port}.")
 
     fields = dict(name=name, description=description, port=port, serials=serials,
                   enabled=enabled)
@@ -1436,7 +1436,7 @@ def _save_tempest_station(sid: int | None):
              info["port"], info["serials"] or "any")
     if info["enabled"]:
         _tempest().start_station(info["id"], info["name"], info["port"], info["serials"])
-    flash("Tempest station saved.", "success")
+    flash("Spot saved the Tempest station.", "success")
     return redirect(url_for("web.tempest_detail", sid=info["id"]))
 
 
@@ -1445,14 +1445,14 @@ def _validate_tempest_monitor(s, station_id: int | None, field_key: str | None,
     """Validate a Tempest monitor's binding. Returns "" on success or a
     flashable error message."""
     if not station_id:
-        return "Tempest monitors need a Tempest station."
+        return "Select a Tempest station for the Tempest monitor."
     if s.get(TempestStation, station_id) is None:
-        return "Selected Tempest station does not exist."
+        return "The selected Tempest station is not in Spot."
     field = tempest.FIELD_MAP.get(field_key or "")
     if field is None:
-        return "Choose which sensor value this monitor records."
+        return "Select the sensor value that this monitor records."
     if unit not in field.units:
-        return f"{field.label} can be stored in {', '.join(field.units)}, not “{unit}”."
+        return f"You can store {field.label} in {', '.join(field.units)}, but not in “{unit}”."
     return ""
 
 
@@ -1465,23 +1465,23 @@ def _save_modbus_device(did: int | None):
     enabled = bool(request.form.get("enabled"))
     auto_create = bool(request.form.get("auto_create_temp_humidity"))
 
-    _check(bool(name), "Name is required.")
-    _check(bool(host), "Host is required.")
-    _check(word_order in WORD_ORDERS, f"Word order must be one of {', '.join(WORD_ORDERS)}.")
-    int_err = "Port, slave id, intervals, and registers must be integers."
+    _check(bool(name), "Type a name.")
+    _check(bool(host), "Type a host.")
+    _check(word_order in WORD_ORDERS, f"The word order must be one of these: {', '.join(WORD_ORDERS)}.")
+    int_err = "The port, slave ID, intervals and registers must be integers."
     port = _form_int("port", str(MODBUS_DEFAULT_PORT), int_err)
     slave_id = _form_int("slave_id", "0", int_err)
     poll_interval = _form_int("poll_interval_seconds", "10", int_err)
     timeout = _form_int("timeout_seconds", "5", int_err)
     register_start = _form_int("register_start", "0", int_err)
     register_count = _form_int("register_count", "4", int_err)
-    _check(1 <= port <= 65535, "Port must be 1-65535.")
-    _check(0 <= slave_id <= 255, "Slave id must be 0-255.")
+    _check(1 <= port <= 65535, "The port must be 1-65535.")
+    _check(0 <= slave_id <= 255, "The slave ID must be 0-255.")
     _check(poll_interval >= MIN_POLL_INTERVAL,
-           f"Poll interval must be at least {MIN_POLL_INTERVAL}s.")
-    _check(timeout >= 1, "Timeout must be at least 1 second.")
-    _check(0 <= register_start <= 0xFFFF, "Register start must be 0-65535.")
-    _check(1 <= register_count <= 125, "Register count must be 1-125 (Modbus spec).")
+           f"The minimum poll interval is {MIN_POLL_INTERVAL}s.")
+    _check(timeout >= 1, "The minimum timeout is 1 second.")
+    _check(0 <= register_start <= 0xFFFF, "The register start must be 0-65535.")
+    _check(1 <= register_count <= 125, "The register count must be 1-125 (Modbus specification).")
 
     fields = dict(name=name, description=description, host=host, port=port,
                   slave_id=slave_id, poll_interval_seconds=poll_interval,
@@ -1512,7 +1512,7 @@ def _save_modbus_device(did: int | None):
     if info["enabled"]:
         _modbus().start_device(info["id"], info["name"])
 
-    flash("Modbus device saved.", "success")
+    flash("Spot saved the Modbus device.", "success")
     return redirect(url_for("web.modbus_detail", did=info["id"]))
 
 
@@ -1552,20 +1552,20 @@ def _validate_modbus_monitor(s, device_id: int | None, address: int | None,
     """Validate a Modbus monitor's binding against its device. Returns ""
     on success or a flashable error message."""
     if not device_id:
-        return "Modbus monitors require a Modbus device."
+        return "Select a Modbus device for the Modbus monitor."
     dev = s.get(ModbusDevice, device_id)
     if not dev:
-        return "Selected Modbus device does not exist."
+        return "The selected Modbus device is not in Spot."
     if address is None:
-        return "Register address is required."
+        return "Type a register address."
     if data_type not in DATA_TYPES:
-        return f"Unknown data type: {data_type}"
+        return f"The data type is unknown: {data_type}"
     n = DATA_TYPE_REGS[data_type]
     end = dev.register_start + dev.register_count
     if address < dev.register_start or address + n > end:
         plural = "s" if n > 1 else ""
-        return (f"Register address {address} ({n} register{plural}) falls "
-                f"outside the device's read window "
+        return (f"Register address {address} ({n} register{plural}) is not "
+                f"fully in the read window of the device "
                 f"[{dev.register_start}, {end - 1}].")
     return ""
 
@@ -1584,23 +1584,23 @@ def _save_monitor(mid: int | None):
         try:
             re.compile(value_regex)
         except re.error as e:
-            raise _FormError(f"Invalid regex: {e}") from None
-    _check(bool(name), "Name is required.")
-    _check(listener_type in VALID_LISTENER_TYPES, "Invalid listener type.")
+            raise _FormError(f"The regex is not correct: {e}") from None
+    _check(bool(name), "Type a name.")
+    _check(listener_type in VALID_LISTENER_TYPES, "The listener type is not correct.")
 
     modbus_device_id: int | None = None
     modbus_register_address: int | None = None
     modbus_data_type: str | None = None
     if listener_type == "modbus":
-        modbus_device_id = _form_int("modbus_device_id", None, "Invalid Modbus device.")
+        modbus_device_id = _form_int("modbus_device_id", None, "The Modbus device is not correct.")
         modbus_register_address = _form_int("modbus_register_address", None,
-                                            "Register address must be an integer.")
+                                            "The register address must be an integer.")
         modbus_data_type = _form_str("modbus_data_type", "float32")
 
     tempest_station_id: int | None = None
     tempest_field: str | None = None
     if listener_type == "tempest":
-        tempest_station_id = _form_int("tempest_station_id", None, "Invalid Tempest station.")
+        tempest_station_id = _form_int("tempest_station_id", None, "The Tempest station is not correct.")
         tempest_field = _form_str("tempest_field") or None
         # The unit comes from the sensor's own list (°C or °F, m/s or mph, …).
         unit = _form_str("tempest_unit") or unit
@@ -1612,7 +1612,7 @@ def _save_monitor(mid: int | None):
         current = get_monitor_or_404(s, mid) if mid is not None else None
         is_amp = current is not None and current.listener_type == "dbamp"
         _check(is_amp == (listener_type == "dbamp"),
-               "Amplifier monitors come with their amplifier (Amps page) and can't change type.")
+               "An amplifier monitor comes with its amplifier (Amps page). You cannot change its type.")
         if is_amp:
             amp_binding = {"dbamp_id": current.dbamp_id, "dbamp_field": current.dbamp_field}
             amp_kind, unit = current.kind, current.unit
@@ -1621,7 +1621,7 @@ def _save_monitor(mid: int | None):
     kind = "log" if listener_type == "qlab" else _form_str("kind", "numeric")
     if is_amp:
         kind, value_regex = amp_kind, None
-    _check(kind in ("numeric", "log"), "Unknown monitor kind.")
+    _check(kind in ("numeric", "log"), "The selection in “Records” is not correct.")
     _check(is_amp or kind == "numeric" or listener_type in LOG_CAPABLE_TYPES,
            "Only HTTP, TCP, UDP and QLab monitors can record a log.")
     qlab_host = qlab_passcode = qlab_workspace = qlab_events = None
@@ -1630,16 +1630,16 @@ def _save_monitor(mid: int | None):
         qlab_host = _form_str("qlab_host")[:255] or None
         _check(bool(qlab_host) and re.fullmatch(r"[A-Za-z0-9_.-]+", qlab_host) is not None
                and ".." not in qlab_host and all(len(p) <= 63 for p in qlab_host.split(".")),
-               "QLab host: the QLab Mac's IPv4 address or host name (IPv6 isn't supported).")
-        port_err = "QLab port must be 1–65535 (QLab listens on 53000)."
+               "The QLab host must be the IPv4 address or the host name of the QLab Mac. You cannot use IPv6.")
+        port_err = "The QLab port must be 1–65535 (QLab listens on 53000)."
         qlab_port = _form_int("qlab_port", str(qlab.DEFAULT_PORT), port_err)
         _check(1 <= qlab_port <= 65535, port_err)
         qlab_passcode = _form_str("qlab_passcode")[:64] or None
         qlab_workspace = _form_str("qlab_workspace")[:128] or None
         _check(qlab_workspace is None or re.fullmatch(r"[A-Za-z0-9_.-]+", qlab_workspace) is not None,
-               "Workspace ID: letters, digits, '-', '_' or '.' only (or blank for the front workspace).")
+               "The workspace ID must have only letters, digits, '-', '_' or '.' (or be empty for the front workspace).")
         chosen = [k for k in request.form.getlist("qlab_events") if k in qlab.EVENT_MAP]
-        _check(bool(chosen), "Choose at least one QLab event to record.")
+        _check(bool(chosen), "Select a minimum of one QLab event to record.")
         qlab_events = ",".join(chosen)
         unit = "events"
     if kind == "log":
@@ -1649,13 +1649,13 @@ def _save_monitor(mid: int | None):
     syslog_forward = kind == "log" and bool(request.form.get("syslog_forward"))
     syslog_app_name = _form_str("syslog_app_name")[:48] or None
     _check(syslog_app_name is None or re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", syslog_app_name) is not None,
-           "Syslog app name: letters, digits, '.', '_' or '-' (no spaces).")
+           "The syslog app name must have only letters, digits, '.', '_' or '-' (no spaces).")
 
-    retention_err = "Retention must be a positive integer (days), or blank for keep-forever."
+    retention_err = "The retention must be a positive integer (days), or empty for the default."
     retention_days = _form_int("retention_days", None, retention_err)
     _check(retention_days is None or retention_days >= 1, retention_err)
 
-    decimals_err = "Decimal places must be 0–10, or blank for full precision."
+    decimals_err = "The decimal places must be 0–10, or empty for full precision."
     decimal_places = _form_int("decimal_places", None, decimals_err)
     _check(decimal_places is None or 0 <= decimal_places <= 10, decimals_err)
 
@@ -1663,19 +1663,19 @@ def _save_monitor(mid: int | None):
     category = _form_str("category")[:60] or None
     color = _form_str("color") or None
     _check(color is None or re.fullmatch(r"#[0-9a-fA-F]{6}", color) is not None,
-           "Colour must be a #rrggbb value.")
+           "The color must be a #rrggbb value.")
 
-    alert_high = _form_float("alert_high", "High alert threshold must be a number.")
-    alert_low = _form_float("alert_low", "Low alert threshold must be a number.")
+    alert_high = _form_float("alert_high", "The high alert threshold must be a number.")
+    alert_low = _form_float("alert_low", "The low alert threshold must be a number.")
     if kind == "log":  # nothing to compare: only the no-data alert applies
         alert_high = alert_low = None
         decimal_places = None
     _check(alert_high is None or alert_low is None or alert_low < alert_high,
-           "The low alert threshold must be below the high one.")
-    window_err = "Alert averaging window must be 0–86400 seconds."
+           "The low alert threshold must be less than the high alert threshold.")
+    window_err = "The time for the alert average must be 0–86400 seconds."
     alert_window = _form_int("alert_window_seconds", None, window_err)
     _check(alert_window is None or 0 <= alert_window <= 86400, window_err)
-    stale_err = "No-data alert must be at least 10 seconds, or blank for off."
+    stale_err = "The no-data alert time must be a minimum of 10 seconds, or empty for off."
     alert_stale = _form_int("alert_stale_seconds", None, stale_err)
     _check(alert_stale is None or alert_stale >= 10, stale_err)
 
@@ -1694,7 +1694,7 @@ def _save_monitor(mid: int | None):
         if existing is not None and existing.kind != kind:
             has_data = s.scalar(select(func.count()).select_from(
                 select(Reading.id).where(Reading.monitor_id == mid).limit(1).subquery()))
-            _check(not has_data, "This monitor already has readings, so it can't switch between "
+            _check(not has_data, "This monitor has readings, so you cannot change it between "
                    "numbers and a log. Delete its data first, or make a new monitor.")
         port = _assign_port(s, mid, listener_type, existing_port, cfg.web_port)
 
@@ -1741,7 +1741,7 @@ def _save_monitor(mid: int | None):
     _amps().refresh(info["dbamp_id"])
     logforward.reload()
 
-    flash("Monitor saved.", "success")
+    flash("Spot saved the monitor.", "success")
     return redirect(url_for("web.monitor_detail", mid=info["id"]))
 
 
@@ -1762,5 +1762,5 @@ def _assign_port(s, mid: int | None, listener_type: str,
     taken.add(web_port)
     port = allocate_port(listener_type, taken)
     _check(port is not None,
-           f"No port available in {PORT_RANGE_START}-{PORT_RANGE_END}; free a monitor first.")
+           f"No port is available in {PORT_RANGE_START}-{PORT_RANGE_END}. First delete a monitor that uses a port.")
     return port

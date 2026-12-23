@@ -6,7 +6,7 @@
   <h1>{{ amp.name }} <span class="muted">{{ 'd&b ' ~ amp.model if amp.model else 'd&b amplifier' }}</span></h1>
   <div class="page-tools">
     {% if events %}<a class="button" href="{{ url_for('web.monitor_dashboard', mid=events.id) }}">Event log</a>{% endif %}
-    <span id="live-status" class="live-pill" title="Refreshes every 2 seconds while this tab is visible"><span class="dot"></span> live</span>
+    <span id="live-status" class="live-pill" title="Updates at intervals of 2 seconds while you can see this tab"><span class="dot"></span> live</span>
   </div>
 </div>
 {% if amp.description %}<p class="muted">{{ amp.description }}</p>{% endif %}
@@ -21,11 +21,11 @@
   <dt>Event log to syslog</dt>
   <dd>{% if events and events.syslog_forward %}
         {% if forward_address %}<span class="ok">on</span> → <code>{{ forward_address }}</code>
-        {% else %}<span class="off">on, but no server is set</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
+        {% else %}<span class="off">on, but there is no server</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
       {% else %}<span class="muted">off</span>{% endif %}</dd>
   <dt>Uptime Kuma</dt>
-  <dd><code>{{ request.host_url }}health/amps/{{ amp.id }}</code> <span class="muted">answers 200 when OK, 503 otherwise</span>
-    {% if amp.kuma_push_url %}<div class="muted">also pushed to Uptime Kuma every 30 seconds</div>{% endif %}</dd>
+  <dd><code>{{ request.host_url }}health/amps/{{ amp.id }}</code> <span class="muted">gives 200 when the status is OK, and 503 when it is not</span>
+    {% if amp.kuma_push_url %}<div class="muted">Spot also pushes the status to Uptime Kuma at intervals of 30 seconds</div>{% endif %}</dd>
 </dl>
 
 <div class="row">
@@ -45,7 +45,7 @@
 <div class="table-scroll">
 <table class="grid">
   <thead><tr><th></th><th>Name</th>
-    <th title="The inputs that are switched on for the channel. A = analog, D = digital, DT = Dante, M = Milan">Active input</th><th>Mute</th><th class="num">Gain (dB)</th><th class="num" title="Headroom, as on the amp's level meter">Level (dB)</th>
+    <th title="The inputs that are on for the channel. A = analog, D = digital, DT = Dante, M = Milan">Active input</th><th>Mute</th><th class="num">Gain (dB)</th><th class="num" title="Headroom, the same as on the level meter of the amp">Level (dB)</th>
     <th>Input signal</th><th>Limiting</th><th>Clip</th><th>Error</th></tr></thead>
   <tbody id="channels"></tbody>
 </table>
@@ -53,7 +53,7 @@
 
 <h2>Latest events</h2>
 <ul class="events" id="recent"><li class="muted">—</li></ul>
-<p class="muted">Since Spot last started.{% if events %} Everything is in the
+<p class="muted">These are the events after the last start of Spot.{% if events %} All the events are in the
   <a href="{{ url_for('web.monitor_dashboard', mid=events.id) }}">event log</a>.{% endif %}</p>
 
 <h2>Graphs and logs</h2>
@@ -80,14 +80,14 @@
 </div>
 
 <h2>Where this amplifier has been</h2>
-{% if not history %}<p class="muted">Nothing yet: filled in once the amp has answered.</p>
+{% if not history %}<p class="muted">There is no data. Spot adds data here when the amp answers.</p>
 {% else %}
 <div class="table-scroll">
 <table class="grid">
   <thead><tr><th>In Spot as</th><th>Venue</th><th>IP</th><th>Model</th><th>Name on the amp</th><th>Channel names</th><th>First seen</th><th>Last seen</th></tr></thead>
   <tbody>
   {% for h in history %}
-    <tr><td>{{ h.amp_name }}{% if not h.here %} <span class="muted">(another entry)</span>{% endif %}</td><td>{{ h.location or '—' }}</td>
+    <tr><td>{{ h.amp_name }}{% if not h.here %} <span class="muted">(a different entry)</span>{% endif %}</td><td>{{ h.location or '—' }}</td>
       <td><code>{{ h.ip }}</code></td><td>{{ h.model or '—' }}</td><td>{{ h.device_name or '—' }}</td><td>{{ h.channel_names or '—' }}</td>
       <td>{{ h.first }}</td><td>{{ h.last }}</td></tr>
   {% endfor %}
@@ -111,7 +111,7 @@
     const l = a.link;
     let text = dash;
     if (l && l.ready) {
-      text = `<span class="ok">connected</span> <span class="muted">since ${esc(l.connected_since)} · answers in ${esc(l.rtt_ms)} ms · ` +
+      text = `<span class="ok">connected</span> <span class="muted">since ${esc(l.connected_since)} · answer time ${esc(l.rtt_ms)} ms · ` +
              `${esc(l.notifications)} updates received · ${esc(l.reconnects)} reconnects</span>`;
       if (a.fallback_active) text += '<div class="amp-flag warn">Input fallback active</div>';
       if (a.override_active) text += '<div class="amp-flag warn">Input override active</div>';

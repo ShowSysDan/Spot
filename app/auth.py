@@ -57,9 +57,9 @@ _USER_COLS = ("id, username, password_hash, display_name, role, must_change_pass
 # What the app's database role needs in the shared schema.
 _SHARED_NEEDS = {"users": ("SELECT",), "app_sessions": ("SELECT", "INSERT", "UPDATE", "DELETE")}
 
-SIGNIN_UNAVAILABLE = ("Sign-in is not available: Spot cannot use the shared user tables. "
-                      "An administrator should check the server log.")
-DB_UNAVAILABLE = "Sign-in is not available: the database cannot be reached. Try again shortly."
+SIGNIN_UNAVAILABLE = ("Sign-in is not available, because Spot cannot use the shared user tables. "
+                      "Tell an administrator to look at the server log.")
+DB_UNAVAILABLE = "Sign-in is not available, because Spot cannot connect to the database. Try again after a short time."
 
 _schema: str = ""          # set by configure(); "" = sign-in off
 
@@ -269,9 +269,9 @@ def _verdict(u: dict) -> dict:
     allowed = bool(u.get("is_app_user") or u.get("is_app_admin") or u.get("role") == "admin")
     deny = None
     if not allowed:
-        deny = "Your account does not have access to Spot. Ask an administrator to enable it."
+        deny = "Your account does not have access to Spot. Tell an administrator to enable it."
     elif u.get("must_change_password"):
-        deny = "You must change your password in 321Theater before using Spot."
+        deny = "You must change your password in 321Theater before you use Spot."
     return {"uid": u["id"], "at": time.time(), "deny": deny,
             "name": u.get("display_name") or u["username"],
             "operate": allowed and not u.get("is_readonly"),
@@ -325,7 +325,7 @@ def attempt_login(username: str, password: str, ip: str) -> tuple[bool, str, int
     """(ok, message, http status). On success the session holds the user."""
     if _rate_limited(ip):
         log.warning("login rate-limited ip=%s", ip)
-        return False, "Too many sign-in attempts. Wait a minute and try again.", 429
+        return False, "There were too many tries to sign in. Wait one minute and try again.", 429
     if getattr(session, "problem", None):
         return False, session.problem, 503
     try:
@@ -337,7 +337,7 @@ def attempt_login(username: str, password: str, ip: str) -> tuple[bool, str, int
     ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, password) and user is not None
     if not ok:
         log.warning("login failed user=%s ip=%s", _printable(username), ip)
-        return False, "Invalid username or password.", 200
+        return False, "The username or the password is not correct.", 200
     verdict = _verdict(user)
     if verdict["deny"]:
         log.warning("login refused user=%s ip=%s reason=%s", user["username"], ip, verdict["deny"])

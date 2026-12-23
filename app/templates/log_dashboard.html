@@ -5,7 +5,7 @@
   <h1>{{ monitor.name }} <span class="muted">log</span></h1>
   <div class="page-tools">
     <a class="button" href="{{ url_for('web.monitor_detail', mid=monitor.id) }}">Details</a>
-    <a class="button" id="btn-csv" href="#" title="This window, with the current search and event-type filter">Export CSV</a>
+    <a class="button" id="btn-csv" href="#" title="Export the lines in this window that agree with the search and the event-type filter">Export CSV</a>
   </div>
 </div>
 
@@ -23,7 +23,7 @@
   </div>
   <input type="search" id="q" class="log-search" placeholder="Search lines…" aria-label="Search lines" maxlength="200">
   <button type="button" id="btn-pause" class="button">Pause</button>
-  <span id="live-status" class="live-pill" title="New lines appear every few seconds while this tab is visible"><span class="dot"></span> live</span>
+  <span id="live-status" class="live-pill" title="This page shows new lines at intervals of some seconds while you can see this tab"><span class="dot"></span> live</span>
 </div>
 
 <div class="chips log-types" id="types" role="group" aria-label="Event type" hidden></div>
@@ -111,7 +111,7 @@
 
   function renderAll() {
     tbody.innerHTML = rows.length ? rows.map(r => rowHtml(r, false)).join('')
-      : '<tr><td colspan="2" class="muted">No lines in this window.</td></tr>';
+      : '<tr><td colspan="2" class="muted">There are no lines in this window.</td></tr>';
     document.getElementById('btn-older').hidden = !hasMore;
   }
 
@@ -173,8 +173,8 @@
   function summary() {
     document.getElementById('summary').textContent =
       `${Spot.fmtInt(total)} line${total === 1 ? '' : 's'} in the last ${Spot.fmtDuration(windowSec)}` +
-      (qInput.value.trim() || typeKey ? ' matching' : '') +
-      ` · showing ${Spot.fmtInt(rows.length)}` + (bucketMs ? ` · bars are ${Spot.fmtDuration(bucketMs / 1000)}` : '');
+      (qInput.value.trim() || typeKey ? ' with this filter' : '') +
+      ` · ${Spot.fmtInt(rows.length)} shown` + (bucketMs ? ` · bars are ${Spot.fmtDuration(bucketMs / 1000)}` : '');
   }
 
   const pill = document.getElementById('live-status');

@@ -509,7 +509,7 @@
         document.cookie = 'spot_dl=; Max-Age=0; path=/';
         done(`${what[0].toUpperCase()}${what.slice(1)} ready`);
       } else if (Date.now() - t0 > 180e3) {
-        done('Still working — check your downloads');
+        done('Spot continues to prepare the file. Look in your downloads.');
       } else {
         const sec = Math.round((Date.now() - t0) / 1000);
         if (sec >= 2) toastEl.lastChild.textContent = `Preparing ${what}… ${sec} s`;
@@ -656,7 +656,7 @@
     d.type = 'date';
     const t = document.createElement('input');
     Object.assign(t, { type: 'text', inputMode: 'numeric', placeholder: 'HH:MM:SS', size: 8,
-                       title: '24-hour time, e.g. 19:30 or 19:30:00' });
+                       title: '24-hour time, for example 19:30 or 19:30:00' });
     d.required = t.required = inp.required;
     d.setAttribute('aria-label', 'Date');
     t.setAttribute('aria-label', 'Time (24-hour)');
@@ -676,7 +676,7 @@
     });
     inp.value = initial;
     const sync = () => {
-      t.setCustomValidity(t.value && !normTime(t.value) ? 'Use 24-hour time, e.g. 19:30' : '');
+      t.setCustomValidity(t.value && !normTime(t.value) ? 'Use 24-hour time, for example 19:30' : '');
       nativeValue.set.call(inp, inp.value);
       inp.dispatchEvent(new Event('input', { bubbles: true }));
     };

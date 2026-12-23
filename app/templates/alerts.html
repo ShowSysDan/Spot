@@ -4,7 +4,7 @@
 <div class="page-head">
   <h1>Alerts</h1>
   <div class="page-tools muted">
-    Checked every {{ interval }} s ·
+    Interval between checks: {{ interval }} s ·
     webhook <strong class="{{ 'ok' if webhook_on else 'off' }}">{{ 'on' if webhook_on else 'off' }}</strong>
     · <a href="{{ url_for('web.setup') }}">set up</a>
   </div>
@@ -12,7 +12,7 @@
 
 <h2>Active</h2>
 {% if not active %}
-  <p class="all-clear"><span class="fresh-dot ok-dot"></span> All clear — nothing is alerting.</p>
+  <p class="all-clear"><span class="fresh-dot ok-dot"></span> All clear — there are no active alerts.</p>
 {% else %}
 <table class="grid">
   <thead><tr><th></th><th>Monitor</th><th>Alert</th><th>Since</th><th>For</th><th class="num">Worst</th><th></th></tr></thead>
@@ -38,12 +38,12 @@
   {% endfor %}
   </tbody>
 </table>
-<p class="muted">Acknowledging removes an alert from the menu badge; it stays listed here until the monitor recovers.</p>
+<p class="muted">When you acknowledge an alert, Spot removes it from the menu badge. The alert stays in this list until it clears.</p>
 {% endif %}
 
 <h2>Monitors with alerts set</h2>
 {% if not configured %}
-  <p class="muted">No monitor has alert thresholds yet. Set them on a monitor's <em>Edit</em> page.</p>
+  <p class="muted">No monitor has alert thresholds. Set the thresholds on the <em>Edit</em> page of a monitor.</p>
 {% else %}
 <table class="grid">
   <thead><tr><th>Monitor</th><th class="num">Above</th><th class="num">Below</th><th class="num">Averaged over</th><th class="num">No data after</th><th></th></tr></thead>
@@ -63,7 +63,7 @@
 {% endif %}
 
 <h2 id="actions">Actions</h2>
-<p class="muted">Send a UDP, TCP or HTTP request when an alert is raised, and another when it clears.
+<p class="muted">Spot can send a UDP, TCP or HTTP request when an alert is raised, and one more request when the alert clears.
   <a href="{{ url_for('web.alert_action_new') }}" class="button">+ New action</a></p>
 {% if actions %}
 <table class="grid">
@@ -94,7 +94,7 @@
           <button type="submit" class="link">{{ 'Disable' if x.enabled else 'Enable' }}</button>
         </form>
         <form method="post" action="{{ url_for('web.alert_action_delete', aid=x.id) }}" class="inline"
-              data-confirm="Delete alert action &quot;{{ x.name }}&quot;?">
+              data-confirm="Delete the alert action &quot;{{ x.name }}&quot;?">
           <button type="submit" class="link danger">Delete</button>
         </form>
       </td>
@@ -102,14 +102,14 @@
   {% endfor %}
   </tbody>
 </table>
-<p class="muted">Tests send once, right away, with sample values (value 99, limit 95). Real sends are retried on failure.</p>
+<p class="muted">A test sends the request immediately and only one time, with sample values (value 99, limit 95). If Spot cannot send the request for an actual alert, it tries again.</p>
 {% else %}
-<p class="muted">No actions yet.</p>
+<p class="muted">There are no alert actions.</p>
 {% endif %}
 
 <h2>History <span class="muted">last 200</span></h2>
 {% if not history %}
-  <p class="muted">No past alerts.</p>
+  <p class="muted">There are no past alerts.</p>
 {% else %}
 <table class="grid">
   <thead><tr><th></th><th>Monitor</th><th>Alert</th><th>Started</th><th>Cleared</th><th>Lasted</th><th class="num">Worst</th></tr></thead>

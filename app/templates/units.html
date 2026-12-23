@@ -6,17 +6,18 @@
   {% if saved %}
   <div class="page-tools">
     <form method="post" action="{{ url_for('web.units_reset') }}" class="inline"
-          data-confirm="Forget this list and treat every unit starting with “dB” as a sound unit?">
+          data-confirm="Delete this list and use all units that start with “dB” as sound units?">
       <button type="submit" class="link">Reset to default</button>
     </form>
   </div>
   {% endif %}
 </div>
 <p class="muted">
-  Monitors measured in a <strong>sound unit</strong> get the calculated sound values (Leq, L10 and L90)
-  on show pages, Reports, PDFs, CSVs and the API, and are used to detect when a show really started and ended.
-  Other units get the measured values only (min, max, average).
-  {% if not saved %}Right now every unit starting with “dB” counts; saving below replaces that with exactly the units you tick.{% endif %}
+  If the unit of a monitor is a <strong>sound unit</strong>, Spot calculates the sound values (Leq, L10 and L90).
+  Spot gives these values on show pages, in Reports, PDFs and CSVs, and through the API.
+  Spot also uses these monitors to find the actual start and end of a show.
+  For other units, Spot gives only the measured values (min, max, average).
+  {% if not saved %}At this time, all units that start with “dB” are sound units. When you save this page, only the units that you select are sound units.{% endif %}
 </p>
 
 <form method="post" class="form">
@@ -37,7 +38,7 @@
     </table>
     <label>Add sound units not used yet
       <input type="text" name="add" maxlength="200" placeholder="dBZ, dB SPL">
-      <small class="muted">Comma-separated. Matching ignores upper/lower case.</small>
+      <small class="muted">Put a comma between units. Spot ignores the difference between uppercase and lowercase letters.</small>
     </label>
   </fieldset>
   <div class="row"><button type="submit" class="primary">Save</button></div>

@@ -146,10 +146,10 @@ def _form_context(s) -> dict:
 
 def _shared_fields() -> dict:
     """The settings the amp form and the bulk import have in common."""
-    interval_err = (f"Store channel values every {dbamp.MIN_INTERVAL}–{dbamp.MAX_INTERVAL} seconds.")
+    interval_err = (f"The interval to store channel values must be {dbamp.MIN_INTERVAL}–{dbamp.MAX_INTERVAL} seconds.")
     interval = _form_int("interval_seconds", str(dbamp.DEFAULT_INTERVAL), interval_err)
     _check(dbamp.MIN_INTERVAL <= interval <= dbamp.MAX_INTERVAL, interval_err)
-    retention_err = "Retention must be 1–36500 days, or blank for the default."
+    retention_err = "The retention must be 1–36500 days, or empty for the default."
     retention = _form_int("retention_days", None, retention_err)
     _check(retention is None or 1 <= retention <= 36500, retention_err)
     return dict(
@@ -187,10 +187,10 @@ def _amp_form(aid: int | None):
 def _save_amp(aid: int | None):
     name = " ".join(_form_str("name").split())
     host = _form_str("host")
-    port = _form_int("port", None, "Port must be 1–65535, or blank.")
-    _check(len(name) <= dbamp.MAX_NAME, f"Name: at most {dbamp.MAX_NAME} characters.")
-    _check(dbamp.valid_host(host), "Address must be the amp's IP address or host name.")
-    _check(port is None or 1 <= port <= 65535, "Port must be 1–65535, or blank.")
+    port = _form_int("port", None, "The port must be 1–65535, or empty.")
+    _check(len(name) <= dbamp.MAX_NAME, f"The name must have a maximum of {dbamp.MAX_NAME} characters.")
+    _check(dbamp.valid_host(host), "The address must be the IP address or the host name of the amp.")
+    _check(port is None or 1 <= port <= 65535, "The port must be 1–65535, or empty.")
     kuma = _form_str("kuma_push_url") or None
     if kuma:
         try:
@@ -204,7 +204,7 @@ def _save_amp(aid: int | None):
     with session_scope() as s:
         a = DbAmp() if aid is None else _get_amp_or_404(s, aid)
         clash = _amp_at(s, host, port, aid)
-        _check(clash is None, f"“{clash.name}” already uses this address." if clash else "")
+        _check(clash is None, f"“{clash.name}” uses this address." if clash else "")
         before = (None if aid is None else
                   {k: getattr(a, k) for k in ("metrics", "location", "retention_days")})
         old_name = a.name
@@ -213,7 +213,7 @@ def _save_amp(aid: int | None):
         by_itself = not name and aid is not None and bool(a.device_name)
         name = name or old_name or host[:dbamp.MAX_NAME]
         _check(not dbamp.name_taken(s, name, aid),
-               f"The name “{name}” is already used by another amplifier or its monitors.")
+               f"A different amplifier or its monitors use the name “{name}”.")
         a.name = name
         for k, v in fields.items():
             setattr(a, k, v)
@@ -231,7 +231,7 @@ def _save_amp(aid: int | None):
                  a.metrics or "none", a.interval_seconds)
     logforward.reload()         # before the client starts logging events
     _amps().apply(settings, enabled)
-    flash("Amplifier saved.", "success")
+    flash("Spot saved the amplifier.", "success")
     return redirect(url_for("web.amp_detail", aid=settings.id))
 
 
@@ -261,7 +261,7 @@ def amp_import():
 
 def _import_amps(text: str) -> dict:
     rows, errors = dbamp.parse_import(text)
-    _check(bool(rows) or bool(errors), "Enter at least one address.")
+    _check(bool(rows) or bool(errors), "Type a minimum of one address.")
     shared = _shared_fields()
     forward = bool(request.form.get("syslog_forward"))
     skipped: list[str] = []
@@ -270,13 +270,13 @@ def _import_amps(text: str) -> dict:
     todo = []
     for r in rows:
         if r.host.lower() in taken:
-            skipped.append(f"{r.host} — already here as “{taken[r.host.lower()]}”")
+            skipped.append(f"{r.host} — Spot has this address as “{taken[r.host.lower()]}”")
         else:
             todo.append(r)
     found: dict[str, tuple[int, str] | None] = {}
     if request.form.get("only_answering"):
         found = dbamp.probe_many([r.host for r in todo])
-        skipped += [f"{r.host} — no d&b amplifier answered" for r in todo if not found[r.host]]
+        skipped += [f"{r.host} — no response from a d&b amplifier" for r in todo if not found[r.host]]
         todo = [r for r in todo if found[r.host]]
 
     added, settings = [], []
@@ -285,8 +285,8 @@ def _import_amps(text: str) -> dict:
         try:
             with session_scope() as s:
                 name = r.name or r.host[:dbamp.MAX_NAME]
-                _check(_amp_at(s, r.host, None) is None, "already here")
-                _check(not dbamp.name_taken(s, name, None), f"the name “{name}” is already used")
+                _check(_amp_at(s, r.host, None) is None, "Spot has this address")
+                _check(not dbamp.name_taken(s, name, None), f"the name “{name}” is not available")
                 a = DbAmp(**dict(shared, location=r.location or shared["location"]),
                           name=name, host=r.host, auto_name=r.name is None)
                 if found.get(r.host):
@@ -302,7 +302,7 @@ def _import_amps(text: str) -> dict:
             continue
         except Exception:
             log.exception("amplifier import failed host=%s", r.host)
-            skipped.append(f"{r.host} — could not be saved (see the log)")
+            skipped.append(f"{r.host} — Spot did not save it (see the log)")
             continue
         added.append(row)
         settings.append(st)
@@ -322,7 +322,7 @@ def amp_toggle(aid: int):
         settings, enabled = dbamp.AmpSettings.of(a), a.enabled
         log.info("amplifier %s: %s id=%d", "enabled" if enabled else "disabled", a.name, aid)
     _amps().apply(settings, enabled)
-    flash(f"{settings.name} {'enabled' if enabled else 'disabled'}.", "success")
+    flash(f"{settings.name} is {'enabled' if enabled else 'disabled'}.", "success")
     return redirect(url_for("web.amp_detail", aid=aid))
 
 
@@ -335,5 +335,5 @@ def amp_delete(aid: int):
             log.info("amplifier deleted: %s id=%d (with %d monitor(s))", a.name, aid, len(a.monitors))
             s.delete(a)
     logforward.reload()
-    flash("Amplifier deleted. Where it was seen stays on record.", "success")
+    flash("Spot deleted the amplifier. Spot keeps the record of where the amplifier was.", "success")
     return redirect(url_for("web.amp_list"))

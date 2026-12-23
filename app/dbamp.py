@@ -245,9 +245,9 @@ class Metric:
 # show start detection), which an amplifier's headroom is not.
 METRICS: tuple[Metric, ...] = (
     Metric("level", "Level (headroom)", "level", "headroom dB", 1, True,
-           "the highest value in each interval, as shown on the amp's level meter"),
+           "the highest value in each interval, the same as on the amp's level meter"),
     Metric("clip", "Clips", "clips", "clips", 0, True,
-           "how many times the overload (OVL) indicator came on in each interval"),
+           "the number of times that the overload (OVL) indicator came on in each interval"),
     Metric("gr", "Limiting", "limiting", "limiting", 0, True,
            "1 while the gain reduction (GR) indicator is on"),
     Metric("mute", "Mute", "mute", "muted", 0, True, "1 while muted"),
@@ -417,13 +417,13 @@ def identify(link: ocp1.Link) -> tuple[str, str, str]:
     """(model, object number set, GUID as hex) of the device on `link`."""
     r = link.call(ocp1.DEVICE_MANAGER, 3, 2, REQUEST_TIMEOUT)
     if not r.ok:
-        raise ocp1.ProtocolError(f"identification refused (status {r.status})")
+        raise ocp1.ProtocolError(f"the device did not accept the identification request (status {r.status})")
     # reserved byte, manufacturer (3), 0xDB, then version bytes and the model id
     if len(r.data) < 8 or r.data[1:5] != _DB_GUID:
         raise NotAnAmp("the device at this address is not a d&b amplifier")
     model = MODELS.get(r.data[7])
     if model is None:
-        raise NotAnAmp(f"d&b device type 0x{r.data[7]:02x} is not supported")
+        raise NotAnAmp(f"Spot cannot monitor d&b device type 0x{r.data[7]:02x}")
     return model[0], model[1], r.data[:8].hex()
 
 
@@ -486,7 +486,7 @@ def _expand(token: str) -> list[str]:
         try:
             net = ipaddress.IPv4Network(token, strict=False)
         except ValueError:
-            raise ValueError("not an IPv4 network (use e.g. 10.1.2.0/24)") from None
+            raise ValueError("not an IPv4 network (for example, use 10.1.2.0/24)") from None
         if net.num_addresses > MAX_IMPORT:
             raise ValueError(too_many)
         return [str(a) for a in net.hosts()]
@@ -502,9 +502,9 @@ def _expand(token: str) -> list[str]:
                 b = ipaddress.IPv4Address(
                     last if "." in last else f"{str(a).rpartition('.')[0]}.{int(last)}")
             except ValueError:
-                raise ValueError("bad end of range") from None
+                raise ValueError("the end of the range is not correct") from None
             if b < a:
-                raise ValueError("the range ends before it starts")
+                raise ValueError("the end of the range is before its start")
             if int(b) - int(a) >= MAX_IMPORT:
                 raise ValueError(too_many)
             return [str(ipaddress.IPv4Address(i)) for i in range(int(a), int(b) + 1)]
@@ -534,7 +534,7 @@ def parse_import(text: str) -> tuple[list[ImportRow], list[str]]:
             errors.append(f"line {n}: “{cells[0][:60]}” — {e}")
             continue
         if name and len(hosts) > 1:
-            errors.append(f"line {n}: a range can't be given one name; its amps are named by themselves")
+            errors.append(f"line {n}: you cannot give one name to a range. Each amp in the range gets its own name")
             name = ""
         for h in hosts:
             # Named again after a range that covers it: the details add up.
@@ -542,7 +542,7 @@ def parse_import(text: str) -> tuple[list[ImportRow], list[str]]:
             rows[h] = ImportRow(h, name or (known.name if known else None),
                                 location or (known.location if known else None))
     if len(rows) > MAX_IMPORT:
-        return [], [*errors, f"{len(rows)} addresses is too many at once (at most {MAX_IMPORT})"]
+        return [], [*errors, f"{len(rows)} addresses are too many for one import (the maximum is {MAX_IMPORT})"]
     return list(rows.values()), errors
 
 
@@ -741,14 +741,14 @@ class AmpClient(threading.Thread):
         self._clip_log.clear()
 
     def _connect(self) -> ocp1.Link:
-        error: Exception = ConnectionError("no port to try")
+        error: Exception = ConnectionError("there is no port to try")
         for port in ports_to_try(self.st.port, self._port):
             if self._stop_event.is_set():
                 break
             try:
                 link = ocp1.Link(self.st.host, port, CONNECT_TIMEOUT, self._on_notify)
             except (OSError, UnicodeError) as e:
-                error = e if isinstance(e, OSError) else ConnectionError("bad host name")
+                error = e if isinstance(e, OSError) else ConnectionError("the host name is not correct")
                 continue
             self._trying = port
             return link
@@ -906,9 +906,9 @@ class AmpClient(threading.Thread):
                 self._event(f"Amp renamed “{old}” → “{new}”")
                 self._save_device_name(new)
         elif key == "power_ok":
-            self._event("Amp powered on" if new else "Amp went to standby")
+            self._event("Amp is on" if new else "Amp went to standby")
         elif key == "preset_modified" and bool(old) != bool(new):
-            self._event("AmpPreset modified" if new else "AmpPreset no longer modified")
+            self._event("AmpPreset modified" if new else "AmpPreset is not modified")
         elif key in ("fallback_active", "override_active"):
             what = "Input fallback" if key == "fallback_active" else "Input override"
             self._event(f"{what} {'active' if new else 'ended'}")
@@ -939,7 +939,7 @@ class AmpClient(threading.Thread):
     def _clip_more(self, ch: str, n: int) -> None:
         if n:
             self._event(f"{self._channel(ch)} clipped {n} more time{'' if n == 1 else 's'} "
-                        f"within {CLIP_LOG_SECONDS} s")
+                        f"in {CLIP_LOG_SECONDS} s")
 
     def _log_inputs(self) -> None:
         self._inputs_at = None
@@ -1081,11 +1081,11 @@ class AmpClient(threading.Thread):
             if a.model is None:
                 lines.append(f"Identified as {described} at {ip}")
             elif replaced:
-                lines.append(f"Different amplifier at this address: now {described}; was {a.model}"
+                lines.append(f"Different amplifier at this address: {described}. Before: {a.model}"
                              + (f" “{a.device_name}”" if a.device_name else ""))
             elif a.device_name and device_name and a.device_name != device_name:
-                lines.append(f"Amp name was “{a.device_name}”, now “{device_name}”: "
-                             "renamed, or another amplifier at this address")
+                lines.append(f"Amp name changed from “{a.device_name}” to “{device_name}”: "
+                             "a new name, or a different amplifier at this address")
             a.model, a.guid = model, guid
             if device_name or replaced:
                 a.device_name = device_name
@@ -1099,7 +1099,7 @@ class AmpClient(threading.Thread):
                 seen = moved_from(s, a, ip, now)
                 if seen is not None:
                     where = f" ({seen.location})" if seen.location else ""
-                    lines.append(f"A {model} named “{device_name}” was last seen as "
+                    lines.append(f"A {model} with the name “{device_name}” was last seen as "
                                  f"{seen.amp_name}{where} at {seen.ip}")
                 _new_identity(s, a, ip, channels, now)
         if adopted:                      # only once it is committed
@@ -1458,9 +1458,9 @@ class AmpManager:
 def current_state(enabled: bool, snap: dict[str, Any] | None) -> tuple[str, str]:
     """(state key, text): a STATUSES key, or "disabled" / "starting"."""
     if not enabled:
-        return "disabled", "Monitoring of this amplifier is turned off in Spot"
+        return "disabled", "This amplifier is disabled in Spot"
     if snap is None or snap["status"] is None:
-        return "starting", "Spot is connecting"
+        return "starting", "Spot tries to connect to the amplifier"
     return snap["status"], snap["status_text"]
 
 

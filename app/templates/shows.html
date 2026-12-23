@@ -9,10 +9,10 @@
   </div>
 </div>
 <p class="muted">
-  A show is a named time range — a performance, rehearsal or event — and the monitors that matter for it.
-  Each one gets min / max / average (plus Leq, L10 and L90 for dB monitors) and a PDF report, which can be
-  sent to another system (such as 321Theater) automatically once the show ends. 321Theater can create shows
-  through the <a href="{{ url_for('web.api_keys') }}">API</a>.
+  A show is a time range that has a name (a performance, a rehearsal or an event) and the monitors that are applicable to it.
+  For each show, Spot gives the minimum, maximum and average, and a PDF report. For dB monitors, Spot also gives Leq, L10 and L90.
+  Spot can automatically send the report to a different system (for example, 321Theater) after the end of the show.
+  321Theater can make shows through the <a href="{{ url_for('web.api_keys') }}">API</a>.
 </p>
 
 {% macro show_rows(rows) %}
@@ -24,7 +24,7 @@
       <td>
         <span class="status-pill {{ sh.status }}">{{ sh.status }}</span>
         <a href="{{ url_for('web.show_detail', sid=sh.id) }}">{{ sh.name }}</a>
-        {% if sh.source == 'api' %}<span class="badge off" title="Created through the API{% if sh.external_id %} (ref {{ sh.external_id }}){% endif %}">API</span>{% endif %}
+        {% if sh.source == 'api' %}<span class="badge off" title="Made through the API{% if sh.external_id %} (ref {{ sh.external_id }}){% endif %}">API</span>{% endif %}
       </td>
       <td>{{ sh.starts_local }} – {{ sh.ends_local }}</td>
       <td class="num">{{ sh.duration_minutes // 60 }}h {{ '%02d'|format(sh.duration_minutes % 60) }}m</td>
@@ -43,10 +43,10 @@
 {% endmacro %}
 
 <h2>Now &amp; upcoming</h2>
-{% if current %}{{ show_rows(current) }}{% else %}<p class="muted">Nothing scheduled.</p>{% endif %}
+{% if current %}{{ show_rows(current) }}{% else %}<p class="muted">There are no live or upcoming shows.</p>{% endif %}
 
 <h2>Past <span class="muted">most recent 100</span></h2>
-{% if past %}{{ show_rows(past) }}{% else %}<p class="muted">No past shows yet.</p>{% endif %}
+{% if past %}{{ show_rows(past) }}{% else %}<p class="muted">There are no past shows.</p>{% endif %}
 
 <script>
 (function () {

@@ -8,31 +8,31 @@
   <dt>UDP port</dt><dd><code>{{ station.port }}</code></dd>
   <dt>Accept from</dt>
   <dd>{% if station.serial_list %}{% for sn in station.serial_list %}<code>{{ sn }}</code>{{ ' ' }}{% endfor %}
-      {% else %}<span class="muted">any device on this port</span>{% endif %}</dd>
+      {% else %}<span class="muted">all devices on this port</span>{% endif %}</dd>
   <dt>Enabled</dt><dd>{% if station.enabled %}<span class="ok">yes</span>{% else %}<span class="off">no</span>{% endif %}</dd>
   <dt>Listener</dt>
   <dd>
     {% if not station.enabled %}<span class="muted">disabled</span>
     {% elif station.alive %}<span class="ok">running</span>{% if live %} <span class="muted">since {{ live.started }}</span>{% endif %}
-    {% else %}<span class="off">stopped</span> <span class="muted">— the port may be in use; check the log on Setup → Logging</span>{% endif %}
+    {% else %}<span class="off">stopped</span> <span class="muted">— It is possible that a different program uses the port. Look at the log on Setup → Logging.</span>{% endif %}
   </dd>
   <dt>Messages</dt>
   <dd>
     <span id="live-packets">{{ live.packets if live else 0 }}</span> received
-    <span class="muted">(<span id="live-ignored">{{ live.ignored if live else 0 }}</span> ignored: other devices or not Tempest JSON)</span>
+    <span class="muted">(<span id="live-ignored">{{ live.ignored if live else 0 }}</span> ignored: from other devices, or not Tempest JSON)</span>
   </dd>
   <dt>Last message</dt>
   <dd id="live-last">
     {% if live and live.last_packet %}{{ live.last_packet }} <span class="muted">({{ live.last_packet_ago }}, from {{ live.last_from }})</span>
-    {% elif station.enabled and station.alive %}<span class="off">nothing received yet</span>
-      <span class="muted">— the hub broadcasts every few seconds; check that packets reach this server on UDP port {{ station.port }}</span>
+    {% elif station.enabled and station.alive %}<span class="off">no messages received</span>
+      <span class="muted">— The hub broadcasts at intervals of some seconds. Make sure that the packets get to this server on UDP port {{ station.port }}.</span>
     {% else %}<span class="muted">—</span>{% endif %}
   </dd>
   <dt>Devices heard</dt>
   <dd id="live-devices">
     {% if live and live.devices %}
-      {% for d in live.devices %}<div><code>{{ d.serial }}</code> <span class="muted">{{ d.type }}{% if d.hub %} via hub {{ d.hub }}{% endif %}, {{ d.ago }}</span></div>{% endfor %}
-    {% else %}<span class="muted">none yet</span>{% endif %}
+      {% for d in live.devices %}<div><code>{{ d.serial }}</code> <span class="muted">{{ d.type }}{% if d.hub %} through hub {{ d.hub }}{% endif %}, {{ d.ago }}</span></div>{% endfor %}
+    {% else %}<span class="muted">none</span>{% endif %}
   </dd>
 </dl>
 
@@ -47,12 +47,12 @@
   </form>
 </div>
 
-<h2>Sensor values <span class="live-pill" id="live-status" title="Refreshes every 5 seconds while this tab is visible"><span class="dot"></span> live</span></h2>
+<h2>Sensor values <span class="live-pill" id="live-status" title="Updates at intervals of 5 seconds while you can see this tab"><span class="dot"></span> live</span></h2>
 <p class="muted">
-  Everything the hub can send, with the latest value heard (in the hub's own units).
-  <strong>Add monitor</strong> creates a monitor for that value; you pick the unit
-  (°F or °C, mph or m/s, …) on the form. Events (lightning, rain starting) are stored
-  as markers rather than a line.
+  This list shows all the values that the hub can send. It also shows the latest value of each one,
+  in the units of the hub. <strong>Add monitor</strong> makes a monitor for that value. Select the unit
+  (°F or °C, mph or m/s, …) on the form. Spot stores events (lightning, start of rain)
+  as markers, not as a line.
 </p>
 {% for g in groups %}
 <h3 class="tile-group">{{ g.title }} <span class="muted" data-type-count="{{ g.type }}">{% if g.count %}· {{ g.count }} received{% endif %}</span></h3>
@@ -78,8 +78,8 @@
 
 <h2>Bound monitors</h2>
 {% if not monitors %}
-  <p class="muted">No monitors yet. Use <strong>Add monitor</strong> beside a value above, or
-    <a href="{{ url_for('web.monitor_new') }}">create a monitor</a> with listener type <strong>Tempest</strong>.</p>
+  <p class="muted">There are no monitors. Use <strong>Add monitor</strong> adjacent to a value above, or
+    <a href="{{ url_for('web.monitor_new') }}">make a monitor</a> with listener type <strong>Tempest</strong>.</p>
 {% else %}
 <table class="grid">
   <thead><tr><th>Name</th><th>Sensor value</th><th>Unit</th><th>Enabled</th><th></th></tr></thead>
@@ -122,7 +122,7 @@
     if (d.devices.length) {
       document.getElementById('live-devices').innerHTML = d.devices.map(x =>
         '<div><code>' + esc(x.serial) + '</code> <span class="muted">' + esc(x.type) +
-        (x.hub ? ' via hub ' + esc(x.hub) : '') + ', ' + esc(x.ago) + '</span></div>').join('');
+        (x.hub ? ' through hub ' + esc(x.hub) : '') + ', ' + esc(x.ago) + '</span></div>').join('');
     }
     for (const [type, n] of Object.entries(d.by_type)) {
       const el = document.querySelector('[data-type-count="' + type + '"]');

@@ -445,10 +445,10 @@ class QLabClient(threading.Thread):
             else:
                 self.last_reply = reply
         if is_connect and data.startswith("badpass"):
-            self._note_error("QLab refused the passcode (badpass) — check it on the monitor's edit page")
+            self._note_error("QLab did not accept the passcode (badpass). Make sure that it is correct on the Edit page of the monitor")
         elif reply.get("status") in ("denied", "error"):
             self._note_error(f"QLab answered {address} with “{reply['status']}”"
-                             + (" — check the passcode" if reply["status"] == "denied" else ""))
+                             + (". Make sure that the passcode is correct" if reply["status"] == "denied" else ""))
         elif reply.get("status") == "ok":
             self._clear_error()
 

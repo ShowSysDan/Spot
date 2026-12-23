@@ -3,6 +3,21 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.18.2 — 2026-12-23
+
+No new packages, no database change: `git pull` and restart.
+
+### Changed
+- The README and the text in the web UI now follow ASD-STE100 Simplified
+  Technical English, Issue 9. The names of pages, buttons and fields are the
+  same as before, but "Colour" is now "Color".
+- Some amplifier event lines have new words, for example "Amp is on".
+
+### Fixed
+- README: removed old statements about sign-in, the timezone and the version.
+- Monitor form: the error for an incorrect retention now says that an empty
+  field uses the default.
+
 ## 1.18.1 — 2026-12-23
 
 No new packages: `git pull` and restart. One column is added at start-up.

@@ -107,7 +107,7 @@ def check_access():
     if request.method not in _SAFE_METHODS and not user["can_operate"]:
         _refused(user, "read-only account")
         return _message(403, "Read-only account",
-                        "Your account is read-only: you can look at everything but not change anything.")
+                        "Your account is read-only. You can see all data, but you cannot make changes.")
     return None
 
 
@@ -135,7 +135,7 @@ def login():
         ip = request.remote_addr or "-"
         if _cross_site():
             security_log.warning("refused cross-site login POST ip=%s", ip)
-            return _message(403, "Refused", "Cross-site form submissions are not allowed.")
+            return _message(403, "Refused", "Spot does not accept forms from a different site.")
         username = (request.form.get("username") or "").strip()[:150]
         password = request.form.get("password") or ""
         ok, error, status = auth.attempt_login(username, password, ip)
@@ -156,6 +156,6 @@ def login():
 def logout():
     if _cross_site():   # another site can't sign people out of every family app
         security_log.warning("refused cross-site logout ip=%s", request.remote_addr)
-        return _message(403, "Refused", "Cross-site form submissions are not allowed.")
+        return _message(403, "Refused", "Spot does not accept forms from a different site.")
     auth.logout(request.remote_addr or "-")
     return redirect(url_for("auth.login"))

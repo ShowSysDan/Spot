@@ -3,13 +3,13 @@
 {% block content %}
 <h1>Modbus Devices</h1>
 <p class="muted">
-  Modbus TCP sensors that Spot polls on a fixed interval. Each device can have
-  one or more <a href="{{ url_for('web.index') }}">Monitors</a> bound to it,
-  one per value (e.g. temperature and humidity).
+  These are the Modbus TCP sensors that Spot polls at a constant interval. Each device can have
+  one or more bound <a href="{{ url_for('web.index') }}">Monitors</a>,
+  one for each value (for example, temperature and humidity).
 </p>
 
 {% if not devices %}
-  <p>No Modbus devices yet. <a href="{{ url_for('web.modbus_new') }}">Add one</a>.</p>
+  <p>There are no Modbus devices. <a href="{{ url_for('web.modbus_new') }}">Add one</a>.</p>
 {% else %}
 <table class="grid">
   <thead>

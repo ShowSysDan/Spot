@@ -8,24 +8,24 @@ from __future__ import annotations
 
 # key → (label as shown in the table, explanation).
 STATS: dict[str, tuple[str, str]] = {
-    "count": ("Samples", "How many readings the monitor took in this time range."),
-    "min": ("Min", "The lowest single reading."),
-    "max": ("Max", "The highest single reading. This can be a brief spike "
-                   "rather than a typical level."),
-    "avg": ("Average", "All readings added together and divided by how many "
-                       "there were."),
-    "leq": ("Leq", "Overall loudness: the one steady level that would deliver "
-                   "the same total sound energy as the whole period. Loud "
-                   "moments count for more than in a plain average, so it is "
-                   "usually higher than Average. This is the standard figure to compare "
-                   "against a noise limit."),
-    "l10": ("L10", "The loud parts: the sound was louder than this 10% of the "
-                   "time. Shows how loud the peaks of the show were without "
-                   "being thrown off by one brief spike."),
-    "l90": ("L90", "The background: the sound was louder than this 90% of the "
-                   "time, so it is the quiet floor of the room (air handling, "
-                   "audience murmur)."),
-    "events": ("Events", "Markers logged during the time range, such as "
+    "count": ("Samples", "The number of readings that the monitor took in this time range."),
+    "min": ("Min", "The lowest reading."),
+    "max": ("Max", "The highest reading. This can be a short peak and "
+                   "not a typical level."),
+    "avg": ("Average", "The sum of all the readings, divided by the number "
+                       "of readings."),
+    "leq": ("Leq", "Overall loudness: the one constant level that has the "
+                   "same total sound energy as the full period. Loud moments "
+                   "have more effect than in a simple average, thus Leq is "
+                   "usually higher than Average. This is the standard value to compare "
+                   "with a noise limit."),
+    "l10": ("L10", "The loud parts: the sound was louder than this value for 10% of "
+                   "the time. L10 shows how loud the peaks of the show were, but "
+                   "one short peak does not have an important effect on it."),
+    "l90": ("L90", "The background: the sound was louder than this value for 90% of "
+                   "the time. Thus it is the quiet level of the room (air "
+                   "handling, audience murmur)."),
+    "events": ("Events", "The event markers in the time range, for example, "
                          "\"Show Start\" or \"Fire Alarm\"."),
 }
 
@@ -48,18 +48,18 @@ ACOUSTIC = ("leq", "l10", "l90")
 # formulas, only produced for sound units (Setup → Units).
 GROUPS: list[tuple[str, str, tuple[str, ...]]] = [
     ("Measured values",
-     "Taken directly from the monitor's readings.",
+     "These values come directly from the readings of the monitor.",
      ("count", "min", "max", "avg", "events")),
     ("Calculated sound values",
-     "Standard noise-measurement figures worked out from the readings. "
-     "They only appear for sound-level monitors (measured in decibels).",
+     "Spot calculates these standard noise-measurement values from the readings. "
+     "Spot shows them only for sound-level monitors (in decibels).",
      ACOUSTIC),
 ]
 
 # Shown with the acoustic terms: a sense of scale for decibel differences.
-DB_NOTE = ("Sound levels are in decibels (dB). Every 10 dB increase sounds "
-           "roughly twice as loud; a change of 3 dB is about the smallest "
-           "most people notice.")
+DB_NOTE = ("Sound levels are in decibels (dB). If a level increases "
+           "by 10 dB, the sound seems approximately two times as loud. A change of "
+           "3 dB is approximately the smallest change that most people can hear.")
 
 
 def legend(keys) -> list[tuple[str, str, list[tuple[str, str, str]]]]:

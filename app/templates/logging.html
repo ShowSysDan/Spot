@@ -10,9 +10,9 @@
   </div>
 </div>
 <p class="muted">
-  Spot always logs to its service log (<code>journalctl -u spot</code>). Here you can also send
-  those lines to <strong>syslog</strong> — the local syslog daemon or a remote collector — and choose how much
-  each part of Spot logs. Changes apply immediately, no restart needed.
+  Spot always writes log lines to its service log (<code>journalctl -u spot</code>). On this page, you can also send
+  these lines to <strong>syslog</strong> (the local syslog daemon or a remote collector). You can also select how much
+  each part of Spot logs. Changes apply immediately. A restart is not necessary.
 </p>
 
 <section class="summary stat-row log-status">
@@ -31,10 +31,10 @@
     <p>{{ 'this page' if status.source == 'saved' else '.env' }}</p>
     {% if status.source == 'saved' %}
     <form method="post" action="{{ url_for('web.logging_reset') }}" class="inline"
-          data-confirm="Forget the settings saved here and go back to the .env values?">
+          data-confirm="Delete the settings that you saved here and use the .env values again?">
       <button type="submit" class="link">Reset to .env</button>
     </form>
-    {% else %}<small>save below to override</small>{% endif %}
+    {% else %}<small>to replace these values, save the form below</small>{% endif %}
   </div>
 </section>
 {% if status.error %}
@@ -51,7 +51,7 @@
     <div class="form-row">
       <label>Destination
         <input type="text" name="syslog_address" value="{{ settings.syslog_address }}" placeholder="/dev/log  or  loghost.example.org:514">
-        <small class="muted">A local socket path (<code>/dev/log</code> = this server's rsyslog / journald) or
+        <small class="muted">Type a local socket path (<code>/dev/log</code> = the rsyslog / journald of this server) or
           <code>host:port</code> for a remote collector.</small>
       </label>
       <label>Transport (remote only)
@@ -59,20 +59,20 @@
           <option value="udp" {% if settings.syslog_protocol == 'udp' %}selected{% endif %}>UDP</option>
           <option value="tcp" {% if settings.syslog_protocol == 'tcp' %}selected{% endif %}>TCP</option>
         </select>
-        <small class="muted">TCP doesn't lose lines on a busy network and reconnects if the collector restarts.</small>
+        <small class="muted">On a network with much traffic, TCP does not lose lines. If the collector restarts, TCP connects again.</small>
       </label>
     </div>
     <div class="form-row">
       <label>App name
         <input type="text" name="syslog_tag" value="{{ settings.syslog_tag }}" maxlength="32" pattern="[A-Za-z0-9_.\-]{1,32}" required>
-        <small class="muted">The program name on every syslog line (<code>{{ settings.syslog_tag }}[pid]:</code>) — what
-          rsyslog filters such as <code>$programname == '{{ settings.syslog_tag }}'</code> match on.</small>
+        <small class="muted">This is the program name on each syslog line (<code>{{ settings.syslog_tag }}[pid]:</code>).
+          Rsyslog filters such as <code>$programname == '{{ settings.syslog_tag }}'</code> use this name.</small>
       </label>
       <label>Facility
         <select name="syslog_facility">
           {% for f in facilities %}<option {% if f == settings.syslog_facility %}selected{% endif %}>{{ f }}</option>{% endfor %}
         </select>
-        <small class="muted">Usually one of <code>local0</code>–<code>local7</code>, to route Spot into its own file.</small>
+        <small class="muted">Usually, this is one of <code>local0</code>–<code>local7</code>. Then syslog can put the Spot lines in their own file.</small>
       </label>
     </div>
   </fieldset>
@@ -96,16 +96,17 @@
       {% endfor %}
       </tbody>
     </table>
-    <small class="muted">Each level includes everything more serious: <em>Info</em> also logs warnings and errors.
-      <em>Off</em> silences a category everywhere (service log too). Defaults come from <code>SPOT_LOG_LEVEL</code>.</small>
+    <small class="muted">Each level includes all levels that are more important. For example, <em>Info</em> also logs warnings and errors.
+      <em>Off</em> stops all log lines of a category in all locations (also in the service log). The defaults come from <code>SPOT_LOG_LEVEL</code>.</small>
   </fieldset>
   <div class="row"><button type="submit" class="primary">Save &amp; apply</button></div>
 </form>
 
 <h2 id="forward">Log monitor forwarding</h2>
-<p class="muted">Log monitors (QLab, or HTTP/TCP/UDP monitors set to record a log) with
-  <em>Forward to syslog</em> turned on send every new line here — e.g. to FetchLog — as RFC 5424
-  syslog. Spot still keeps its own copy for the monitor's retention period. Separate from Spot's own log above.</p>
+<p class="muted">Log monitors are QLab monitors, or HTTP/TCP/UDP monitors that you set to record a log.
+  If <em>Forward to syslog</em> is on for a log monitor, Spot sends each new line to this destination (for example, FetchLog).
+  Spot sends the lines as RFC 5424 syslog. Spot also keeps its own copy for the retention period of the monitor.
+  These settings have no effect on the Spot log above.</p>
 {% if forward_status %}
 <p class="muted">
   {{ forward_status.monitors }} monitor{{ '' if forward_status.monitors == 1 else 's' }} forwarding ·
@@ -119,9 +120,9 @@
     <legend>Destination</legend>
     <div class="form-row">
       <label>Syslog server
-        <input type="text" name="forward_address" value="{{ forward.address }}" placeholder="fetchlog.example.org:514 — blank = off">
-        <small class="muted"><code>host:port</code>. Each line's host name is the monitor's name and its app name
-          is set per monitor (default <code>qlab</code> for QLab monitors).</small>
+        <input type="text" name="forward_address" value="{{ forward.address }}" placeholder="fetchlog.example.org:514 — empty = off">
+        <small class="muted">Use the format <code>host:port</code>. The host name in each line is the name of the monitor.
+          You set the app name for each monitor (default <code>qlab</code> for QLab monitors).</small>
       </label>
       <label>Transport
         <select name="forward_protocol">
@@ -139,7 +140,7 @@
   <div class="row"><button type="submit" class="primary">Save forwarding</button></div>
 </form>
 
-<h2 id="recent">Recent log <span class="muted">showing {{ entries|length }} of the last 500 lines (kept in memory since Spot started)</span></h2>
+<h2 id="recent">Recent log <span class="muted">{{ entries|length }} of the last 500 lines (in memory since Spot started)</span></h2>
 <form method="get" action="{{ url_for('web.logging_settings') }}#recent" class="inline-form form log-filter">
   <label>At least
     <select name="level">{% for l in levels if l != 'off' %}<option value="{{ l }}" {% if l == level %}selected{% endif %}>{{ l|capitalize }}</option>{% endfor %}</select>
@@ -153,7 +154,7 @@
   <a class="button" href="{{ url_for('web.logging_settings', level=level, category=category) }}#recent">Refresh</a>
 </form>
 {% if not entries %}
-  <p class="muted">Nothing logged{% if category or level != 'debug' %} that matches{% endif %} since Spot started.</p>
+  <p class="muted">There are no log lines{% if category or level != 'debug' %} that agree with the filter{% endif %} since Spot started.</p>
 {% else %}
 <table class="grid log-table">
   <thead><tr><th>Time</th><th>Level</th><th>Category</th><th>Message</th><th>From</th></tr></thead>

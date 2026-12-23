@@ -11,8 +11,8 @@
   </label>
   <label>Name (optional)
     <input type="text" name="name" maxlength="80" value="{{ amp.name if amp and not amp.auto_name else '' }}"
-           placeholder="blank = the amp's own name">
-    <small class="muted">Left blank, Spot takes over the device name set on the amp the first time it answers.</small>
+           placeholder="empty = the name on the amp">
+    <small class="muted">If you keep this field empty, Spot uses the device name from the amp. Spot gets this name when the amp answers for the first time.</small>
   </label>
   <label>Description (optional)
     <textarea name="description" rows="2">{{ amp.description if amp and amp.description else '' }}</textarea>
@@ -23,13 +23,13 @@
     <label>Uptime Kuma push URL (optional)
       <input type="text" name="kuma_push_url" maxlength="1000" value="{{ amp.kuma_push_url if amp and amp.kuma_push_url else '' }}"
              placeholder="https://kuma.example/api/push/…">
-      <small class="muted">For a Kuma monitor of type <em>Push</em>: Spot calls it every 30 seconds and on
-        every status change; leave Kuma's heartbeat interval at 60 seconds or more.
-        Not needed when Kuma checks Spot's health address instead.</small>
+      <small class="muted">Use this URL for a Kuma monitor of type <em>Push</em>. Spot sends a request to it at intervals of 30 seconds
+        and at each status change. In Kuma, set the heartbeat interval to 60 seconds or more.
+        If Kuma uses the health address of Spot as an alternative, this URL is not necessary.</small>
     </label>
     <label>Control port (optional)
-      <input type="number" name="port" min="1" max="65535" value="{{ amp.port if amp and amp.port else '' }}" placeholder="blank = automatic">
-      <small class="muted">d&amp;b amps use 30013 (D80, D20, 30D, 10D) or 50014 (all others); Spot finds out which.</small>
+      <input type="number" name="port" min="1" max="65535" value="{{ amp.port if amp and amp.port else '' }}" placeholder="empty = automatic">
+      <small class="muted">d&amp;b amps use 30013 (D80, D20, 30D, 10D) or 50014 (all others). Spot finds the correct port.</small>
     </label>
   </fieldset>
   <div class="row">

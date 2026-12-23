@@ -7,11 +7,11 @@
 
 <dl class="meta">
   {% if monitor.is_log %}
-  <dt>Records</dt><dd>a log <span class="muted">(text lines, not charted)</span></dd>
+  <dt>Records</dt><dd>a log <span class="muted">(text lines, not on a graph)</span></dd>
   <dt>Forward to syslog</dt>
   <dd>{% if monitor.syslog_forward %}
         {% if forward_address %}<span class="ok">on</span> → <code>{{ forward_address }}</code>
-        {% else %}<span class="off">on, but no server is set</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
+        {% else %}<span class="off">on, but there is no server</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
         <span class="muted">as app <code>{{ monitor.syslog_app_name or (monitor.listener_type if monitor.listener_type in ('qlab', 'dbamp') else 'spot-log') }}</code></span>
       {% else %}<span class="muted">off</span>{% endif %}</dd>
   {% else %}
@@ -89,11 +89,11 @@
       {{ monitor.default_retention_days }} day{{ '' if monitor.default_retention_days == 1 else 's' }}
       <span class="muted">(global default)</span>
     {% else %}
-      <span class="muted">keep forever</span>
+      <span class="muted">no time limit</span>
     {% endif %}
     {% if monitor.effective_retention_days %}
       <form method="post" action="{{ url_for('web.monitor_purge', mid=monitor.id) }}" class="inline"
-            data-confirm="Purge readings older than {{ monitor.effective_retention_days }} days now?">
+            data-confirm="Delete all readings from before the last {{ monitor.effective_retention_days }} days immediately?">
         <button type="submit" class="link">Purge now</button>
       </form>
     {% endif %}
@@ -121,23 +121,23 @@
 <h2>QLab connection</h2>
 <div id="qlab-live">
 {% if qlab_live %}
-  <p class="muted">Sending to <code>{{ qlab_live.target }}</code> since {{ qlab_live.started_at }} ·
+  <p class="muted">Target <code>{{ qlab_live.target }}</code> · started {{ qlab_live.started_at }} ·
     packets {{ qlab_live.packets }} · events stored {{ qlab_live.stored }} · ignored {{ qlab_live.ignored }}
-    {% if qlab_live.last_packet %} · last heard {{ qlab_live.last_packet }}{% endif %}
+    {% if qlab_live.last_packet %} · last packet {{ qlab_live.last_packet }}{% endif %}
     {% if qlab_live.last_reply and qlab_live.last_reply.status %} · last reply <code>{{ qlab_live.last_reply.status }}</code>{% endif %}</p>
   {% if qlab_live.last_error %}<p class="off">{{ qlab_live.last_error }}</p>{% endif %}
   {% if qlab_live.recent %}
   <ul class="events">{% for r in qlab_live.recent %}<li><time>{{ r.ts }}</time> {{ r.line }}</li>{% endfor %}</ul>
-  {% else %}<p class="muted">No events yet — press GO in QLab.</p>{% endif %}
+  {% else %}<p class="muted">There are no events. Push GO in QLab.</p>{% endif %}
 {% else %}
-  <p class="muted">The QLab client isn't running{% if not monitor.enabled %} (monitor disabled){% endif %}.</p>
+  <p class="muted">The QLab client is stopped{% if not monitor.enabled %} (the monitor is disabled){% endif %}.</p>
 {% endif %}
 </div>
 
 <h2 id="osc">OSC traffic</h2>
-<p class="muted">Every OSC message Spot sends to QLab (<span class="osc-out">→</span>) and every one
-  it receives (<span class="osc-in">←</span>), live. Replies from an address Spot doesn't expect
-  are shown as <span class="osc-drop">✕ ignored</span>.
+<p class="muted">This live table shows each OSC message that Spot sends to QLab (<span class="osc-out">→</span>) and each message
+  that Spot receives (<span class="osc-in">←</span>). If a reply comes from an address that is not the QLab host,
+  the table shows the reply as <span class="osc-drop">✕ ignored</span>.
   {% if qlab_live %}Spot sends from UDP port <code>{{ qlab_live.local_port }}</code>
   to <code>{{ qlab_live.target_ip or qlab_live.target }}</code>.{% endif %}</p>
 <div class="row osc-tools">
@@ -150,7 +150,7 @@
 <div class="osc-wrap">
 <table class="grid osc" id="osc-table">
   <thead><tr><th>Time</th><th></th><th>Peer</th><th>Address</th><th>Arguments</th></tr></thead>
-  <tbody><tr class="osc-empty"><td colspan="5" class="muted">Waiting for traffic…</td></tr></tbody>
+  <tbody><tr class="osc-empty"><td colspan="5" class="muted">There is no traffic.</td></tr></tbody>
 </table>
 </div>
 <script>
@@ -183,7 +183,7 @@
     const res = await fetch(`${url}?after=${after}`, { headers: { Accept: 'application/json' } });
     if (!res.ok) return;
     const d = await res.json();
-    if (!d.alive) { summary.textContent = 'QLab client not running.'; return; }
+    if (!d.alive) { summary.textContent = 'The QLab client is stopped.'; return; }
     if (d.seq < after) after = 0;  // client restarted (settings saved): start over
     for (const r of d.rows) addRow(r);
     after = d.seq;
@@ -194,7 +194,7 @@
 
   hideKeep.addEventListener('change', () => body.classList.toggle('osc-hide-noise', hideKeep.checked));
   document.getElementById('osc-clear').addEventListener('click', () => {
-    body.innerHTML = '<tr class="osc-empty"><td colspan="5" class="muted">Cleared — waiting for traffic…</td></tr>';
+    body.innerHTML = '<tr class="osc-empty"><td colspan="5" class="muted">The view is clear. This table will show new traffic.</td></tr>';
   });
   const pauseBtn = document.getElementById('osc-pause');
   pauseBtn.addEventListener('click', () => {
@@ -203,8 +203,8 @@
   });
   document.getElementById('osc-ping').addEventListener('click', async () => {
     const res = await fetch(pingUrl, { method: 'POST' });
-    Spot.toast(res.ok ? 'Sent /version and /workspaces — QLab’s answers appear below.'
-                      : 'The QLab client isn’t running (is the monitor enabled?).', res.ok ? '' : 'error');
+    Spot.toast(res.ok ? 'Spot sent /version and /workspaces. The table below shows the replies from QLab.'
+                      : 'The QLab client is stopped. Make sure that the monitor is enabled.', res.ok ? '' : 'error');
     setTimeout(() => { const t = document.querySelector('.toast'); if (t) t.hidden = true; }, 4000);
     poll.now();
   });
@@ -212,15 +212,15 @@
 </script>
 {% elif monitor.listener_type == 'tempest' %}
 <p class="muted">
-  This monitor records one value from the Tempest hub's UDP broadcasts — there's
-  nothing to push. The
+  This monitor records one value from the UDP broadcasts of the Tempest hub. It is not
+  necessary to push data. The
   <a href="{{ url_for('web.tempest_detail', sid=monitor.tempest_station_id) }}">station page</a>
-  shows what is arriving and when.
+  shows the data that arrives and the time of each message.
 </p>
 {% elif monitor.listener_type == 'dbamp' %}
 <p class="muted">
-  This monitor is filled by Spot's connection to
-  <a href="{{ url_for('web.amp_detail', aid=monitor.dbamp_id) }}">{{ monitor.dbamp_name }}</a> — there's nothing to push.
+  This monitor gets its data through the connection from Spot to
+  <a href="{{ url_for('web.amp_detail', aid=monitor.dbamp_id) }}">{{ monitor.dbamp_name }}</a>. It is not necessary to push data.
 </p>
 {% elif monitor.listener_type != 'modbus' %}
 <h2>Push examples</h2>
@@ -230,10 +230,10 @@ curl -X POST -H "Content-Type: text/plain" \
   --data 'Door 3 forced open' \
   {{ request.host_url }}api/ingest/{{ monitor.auth_token }}
 {%- elif monitor.is_log and monitor.listener_type == 'tcp' -%}
-# One log line per newline-terminated line
+# One log line for each line that ends with a newline
 printf 'Door 3 forced open\nDoor 3 closed\n' | nc {{ request.host.split(':')[0] }} {{ monitor.port }}
 {%- elif monitor.is_log -%}
-# One log line per datagram (or per line within one)
+# One log line for each datagram (or for each line in a datagram)
 printf 'Door 3 forced open' | nc -u -w1 {{ request.host.split(':')[0] }} {{ monitor.port }}
 {%- elif monitor.listener_type == 'http' -%}
 # Numeric reading
@@ -251,16 +251,16 @@ curl -X POST -H "Content-Type: text/plain" \
   --data 'Fire Alarm' \
   {{ request.host_url }}api/event/{{ monitor.auth_token }}
 {%- elif monitor.listener_type == 'tcp' -%}
-# Newline-terminated lines: "value", "value,label", or just "label"
+# Lines that end with a newline: "value", "value,label", or only "label"
 printf '92.3\n92.5,Show Start\nFire Alarm\n' | nc {{ request.host.split(':')[0] }} {{ monitor.port }}
 {%- else -%}
-# UDP datagrams: "value", "value,label", or just "label"
+# UDP datagrams: "value", "value,label", or only "label"
 printf '92.3' | nc -u -w1 {{ request.host.split(':')[0] }} {{ monitor.port }}
 {%- endif %}</pre>
 {% else %}
 <p class="muted">
-  This monitor is fed by Spot polling the bound Modbus device — there's nothing
-  to push. Adjust the device's poll interval, host, or word order on the
+  Spot polls the bound Modbus device to get the data for this monitor. It is not necessary
+  to push data. To change the poll interval, the host, or the word order of the device, go to the
   <a href="{{ url_for('web.modbus_detail', did=monitor.modbus_device_id) }}">Modbus device page</a>.
 </p>
 {% endif %}
@@ -275,7 +275,7 @@ printf '92.3' | nc -u -w1 {{ request.host.split(':')[0] }} {{ monitor.port }}
     <button type="submit" class="button">{{ 'Disable' if monitor.enabled else 'Enable' }}</button>
   </form>
   <form method="post" action="{{ url_for('web.monitor_clear_data', mid=monitor.id) }}" class="inline"
-        data-confirm="Delete ALL readings for &quot;{{ monitor.name }}&quot;? This cannot be undone. The monitor itself will be kept.">
+        data-confirm="Delete ALL readings for &quot;{{ monitor.name }}&quot;? You cannot get them back. Spot will keep the monitor.">
     <button type="submit" class="button danger-btn">Delete all data</button>
   </form>
 </div>
