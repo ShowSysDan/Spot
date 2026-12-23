@@ -7,6 +7,7 @@
   <div class="page-tools">
     {% if amps %}<input type="search" id="filter" placeholder="Name, IP, model, venue…" aria-label="Filter amplifiers">{% endif %}
     {% if is_admin %}
+    {% if amps %}<a class="button" href="{{ url_for('web.amp_kuma') }}">Uptime Kuma</a>{% endif %}
     <a class="button" href="{{ url_for('web.amp_import') }}">Bulk import</a>
     <a class="button" href="{{ url_for('web.amp_new') }}">New amplifier</a>
     {% endif %}
@@ -47,8 +48,7 @@
   </div>
 </section>
 {% endfor %}
-<p class="muted">Channel boxes: green = input signal, yellow = limiting, red = clip or error, a line through the letter = muted.
-  For Uptime Kuma, use the address <code>{{ request.host_url }}health/amps</code>. To get the status of one venue only, add <code>?location=Venue</code>.</p>
+<p class="muted">Channel boxes: green = input signal, yellow = limiting, red = clip or error, a line through the letter = muted.</p>
 
 <script src="{{ url_for('static', filename='amps.js', v=spot_version) }}"></script>
 <script>
