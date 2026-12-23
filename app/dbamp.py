@@ -92,6 +92,7 @@ LAST_SEEN_SECONDS = 60
 MAX_PENDING_EVENTS = 500      # held while the database can't be reached
 RECENT_EVENTS = 30
 DB_RETRY_SECONDS = 5          # pause after the database failed
+GONE_SECONDS = 180            # not seen for this long: not in use there any more
 SAME_PLACE_SECONDS = 86400    # a venue changed within a day was a correction, not a move
 DEFAULT_INTERVAL = 10
 MIN_INTERVAL, MAX_INTERVAL = 1, 300
@@ -134,6 +135,8 @@ DEVICE_OBJECTS: tuple[Obj, ...] = (
     Obj("device_error_text", 5, ocp1.read_string, _nums(0x502, 0x502, 0x503)),
     Obj("active_preset", 5, ocp1.read_int32, _nums(0x120, 0x114, None)),
     Obj("preset_modified", 5, ocp1.read_int32, _nums(0x314, 0x311, None)),
+    # Whether connectors 1/2 and 3/4 are analog or digital (D80 and D20 only).
+    Obj("input_mode", 4, ocp1.read_u16, _nums(0x10F, None, None)),
     Obj("fallback_active", 4, ocp1.read_u16, _nums(0x35A, 0x338, 0x307)),
     Obj("override_active", 4, ocp1.read_u16, _nums(0x35B, 0x339, 0x308)),
 )
@@ -147,6 +150,9 @@ CHANNEL_OBJECTS: tuple[Obj, ...] = (
     Obj("gr", 5, ocp1.read_bool, _nums(0x41D, 0x401, 0x402)),
     Obj("clip", 5, ocp1.read_bool, _nums(0x41E, 0x402, 0x403)),
     Obj("level", 4, ocp1.read_float, _nums(0x40C, 0x40A, 0x404)),
+    # Input routing: 1–4 are the analog inputs, 5–8 the digital ones.
+    *(Obj(f"input{n}", 4, ocp1.read_u16, _nums(0x21F + n, 0x21D + n, 0x20F + n))
+      for n in range(1, 9)),
 )
 _PRESET_NAME = {"dx": 0x1000, "dy": 0x1400}
 MAX_PRESET = 15               # the record field addresses presets 1–15
@@ -155,6 +161,32 @@ MAX_PRESET = 15               # the record field addresses presets 1–15
 def object_number(channel: int, obj: int, record: int = 0) -> int:
     """d&b's object addressing: node 1, record, channel (0 = device), object."""
     return (1 << 28) + (record << 20) + (channel << 15) + obj
+
+
+# Input mode -> (connectors 1/2 are digital, connectors 3/4 are digital).
+_INPUT_MODES = {1: (False, False), 2: (True, False), 3: (False, True),
+                4: (True, True), 5: (True, True)}
+_DIGITAL_PREFIX = {"5D": "DT", "5DM": "M"}      # Dante, Milan; else "D"
+
+
+def active_inputs(values: dict[str, Any], ch: str, model: str | None) -> list[str] | None:
+    """The inputs switched on for a channel, named as on the amp ("A1",
+    "D2"). None if the amp doesn't say, as for the second of two combined
+    channels."""
+    mode = _INPUT_MODES.get(values.get("input_mode")) if model in ("D80", "D20") else None
+    out, known = [], False
+    for n in range(1, 9):
+        on = values.get(f"input{n}.{ch}")
+        if on is None:
+            continue
+        known = True
+        digital, number = n > 4, (n - 1) % 4 + 1
+        # Those amps keep a switch for both kinds, but only one kind is there.
+        if mode is not None and mode[(number - 1) // 2] != digital:
+            continue
+        if on:
+            out.append(f"{_DIGITAL_PREFIX.get(model, 'D') if digital else 'A'}{number}")
+    return out if known else None
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +251,7 @@ METRICS: tuple[Metric, ...] = (
     Metric("gr", "Limiting", "limiting", "limiting", 0, True,
            "1 while the gain reduction (GR) indicator is on"),
     Metric("mute", "Mute", "mute", "muted", 0, True, "1 while muted"),
-    Metric("signal", "Input signal", "signal", "signal", 0, False,
+    Metric("signal", "Input signal", "signal", "signal", 0, True,
            "1 while the input signal (ISP) indicator is on"),
     Metric("gain", "Gain", "gain", "gain dB", 1, False, "the channel's gain setting"),
 )
@@ -334,26 +366,43 @@ def adopt_name(s: Session, amp: DbAmp) -> bool:
 _IDENTITY_LOCK = threading.Lock()
 
 
-def _new_identity(s: Session, a: DbAmp, ip: str, now: datetime) -> None:
+def _new_identity(s: Session, a: DbAmp, ip: str, channels: str | None, now: datetime) -> None:
     s.add(DbAmpIdentity(dbamp_id=a.id, amp_name=a.name, location=a.location, ip=ip,
-                        model=a.model, device_name=a.device_name, serial=a.serial,
+                        model=a.model, device_name=a.device_name, channel_names=channels,
                         first_seen=now, last_seen=now))
 
 
-def _touch_identity(s: Session, a: DbAmp, ip: str, now: datetime) -> bool:
-    """Extend the amp's newest history row to now. False if the unit, its
+def _touch_identity(s: Session, a: DbAmp, ip: str, channels: str | None, now: datetime) -> bool:
+    """Extend the amp's newest history row to now. False if its name,
     address or its venue differ from it: that takes a new row."""
     row = s.scalars(select(DbAmpIdentity).where(DbAmpIdentity.dbamp_id == a.id)
                     .order_by(DbAmpIdentity.last_seen.desc(), DbAmpIdentity.id.desc())
                     .limit(1)).first()
-    if row is None or (row.ip, row.model, row.device_name, row.serial) != (
-            ip, a.model, a.device_name, a.serial):
+    if row is None or (row.ip, row.model, row.device_name) != (
+            ip, a.model, a.device_name):
         return False
     if row.location and row.location != a.location \
             and (now - row.first_seen).total_seconds() > SAME_PLACE_SECONDS:
         return False
     row.last_seen, row.amp_name, row.location = now, a.name, a.location
+    row.channel_names = channels or row.channel_names
     return True
+
+
+def moved_from(s: Session, a: DbAmp, ip: str, now: datetime) -> DbAmpIdentity | None:
+    """Where an amp of this name and model was before, if it has left there.
+    None while any amp of that name is still in use elsewhere: names needn't
+    be unique, and then nothing can be said."""
+    if not a.device_name:
+        return None
+    row = s.scalars(select(DbAmpIdentity).where(
+        DbAmpIdentity.device_name == a.device_name, DbAmpIdentity.model == a.model,
+        or_(DbAmpIdentity.dbamp_id.is_(None), DbAmpIdentity.dbamp_id != a.id,
+            DbAmpIdentity.ip != ip))
+        .order_by(DbAmpIdentity.last_seen.desc()).limit(1)).first()
+    if row is None or (now - row.last_seen).total_seconds() < GONE_SECONDS:
+        return None
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -543,7 +592,7 @@ class AmpClient(threading.Thread):
         self._set = ""                 # object number set of the connected model
         self._port: int | None = None      # the one that worked last
         self._unanswered = 0
-        self._unit: tuple | None = None    # (model, guid, serial) of the last connection
+        self._unit: tuple | None = None    # (model, guid) of the last connection
         # Last known values; kept across reconnects so that a change made
         # while the amp was unreachable is still noticed.
         self.values: dict[str, Any] = {}
@@ -564,6 +613,8 @@ class AmpClient(threading.Thread):
         self._stored_status: tuple[str | None, str | None] = (None, None)
         self._check_at: float | None = None
         self._errors_logged: dict[str, str] = {}
+        self._inputs_at: float | None = None
+        self._inputs_logged: dict[str, list[str] | None] = {}
         # Values gathered since the last flush.
         self._peak: dict[str, float] = {}
         self._seen: set[str] = set()
@@ -580,7 +631,7 @@ class AmpClient(threading.Thread):
         self._db_retry_at = 0.0
         # Database work to repeat until it succeeds.
         self._status_unsaved = False
-        self._identity_unsaved: tuple[str, str, str | None] | None = None
+        self._identity_unsaved: tuple[str, str] | None = None
         self._created = time.monotonic()
 
     # -- control (other threads) ---------------------------------------------
@@ -683,7 +734,7 @@ class AmpClient(threading.Thread):
         with self._lock:
             self.ready = False
             self.connected_at = None
-        self._check_at = None
+        self._check_at = self._inputs_at = None
         self._peak.clear()
         self._seen.clear()
         self._onsets.clear()
@@ -719,30 +770,38 @@ class AmpClient(threading.Thread):
             self.peer_ip = link.peer_ip
             self.connected_at = datetime.now(timezone.utc)
 
-        serial = self._read_serial(link)
-        if self._unit not in (None, (model, guid, serial)):
+        if self._unit not in (None, (model, guid)):
             # Another amplifier: its values aren't changes of the old one's.
             with self._lock:
                 self.values.clear()
             self._preset_logged = None
             self._errors_logged.clear()
-        self._unit = (model, guid, serial)
+            self._inputs_logged.clear()
+        self._unit = (model, guid)
 
         self._unanswered = 0
+        name_before = self.values.get("device_name")
         for obj in DEVICE_OBJECTS:
             self._watch(link, obj, None)
+        if name_before and self.values.get("device_name") != name_before:
+            # Perhaps another amplifier: read its channels as a fresh start.
+            with self._lock:
+                self.values = {k: v for k, v in self.values.items() if "." not in k}
+            self._errors_logged.clear()
+            self._inputs_logged.clear()
         # Look the preset's name up once per connection: it, or the preset,
         # may have changed meanwhile.
         self._preset_dirty = "active_preset" in self.values
-        self._identity_unsaved = self._unit
-        self._record_identity()
         for i, ch in enumerate(CHANNELS, 1):
             for obj in CHANNEL_OBJECTS:
                 self._watch(link, obj, ch, i)
+        self._identity_unsaved = self._unit
+        self._record_identity()
         with self._lock:
             self.ready = True
             self.last_error = None
         self._check_status()
+        self._log_inputs()
         self._next_flush = time.monotonic() + self.st.interval
         while not self._stop_event.is_set():
             link.poll()
@@ -750,14 +809,6 @@ class AmpClient(threading.Thread):
             if self._preset_dirty:
                 self._update_preset(link)
             self._tick()
-
-    def _read_serial(self, link: ocp1.Link) -> str | None:
-        """GetSerialNumber is standard AES70, but optional for a device."""
-        try:
-            r = link.call(ocp1.DEVICE_MANAGER, 3, 3, REQUEST_TIMEOUT)
-            return (ocp1.read_string(r.data)[:120] or None) if r.ok else None
-        except (ocp1.RequestTimeout, ocp1.ProtocolError):
-            return None
 
     def _watch(self, link: ocp1.Link, obj: Obj, ch: str | None, channel: int = 0) -> None:
         """Subscribe to one object, then read its present value.
@@ -835,6 +886,11 @@ class AmpClient(threading.Thread):
                       "general_error", "power_ok", "preset_modified"):
             if self._check_at is None:
                 self._check_at = time.monotonic() + SETTLE_SECONDS
+        if metric.startswith("input"):
+            # One change of input is several switches: wait for them all.
+            if new != old and self._inputs_at is None:
+                self._inputs_at = time.monotonic() + SETTLE_SECONDS
+            return
         if metric == "active_preset":
             if new != old:
                 self._preset_dirty = True
@@ -884,6 +940,17 @@ class AmpClient(threading.Thread):
         if n:
             self._event(f"{self._channel(ch)} clipped {n} more time{'' if n == 1 else 's'} "
                         f"within {CLIP_LOG_SECONDS} s")
+
+    def _log_inputs(self) -> None:
+        self._inputs_at = None
+        for ch in CHANNELS:
+            now = active_inputs(self.values, ch, self._unit[0] if self._unit else None)
+            before = self._inputs_logged.get(ch)
+            if now is not None and before is not None and now != before:
+                self._event(f"{self._channel(ch)} active input {' + '.join(before) or 'none'}"
+                            f" → {' + '.join(now) or 'none'}")
+            if now is not None:
+                self._inputs_logged[ch] = now
 
     def _update_preset(self, link: ocp1.Link) -> None:
         """The selected AmpPreset changed: look its name up, once."""
@@ -995,8 +1062,11 @@ class AmpClient(threading.Thread):
             self._event(line)
             log.info("amp %s [%s]: %s", self.amp_name, self.st.host, line)
 
-    def _save_identity(self, model: str, guid: str, serial: str | None,
-                       device_name: str | None) -> list[str]:
+    def _channel_names(self) -> str | None:
+        names = [(ch, self.values.get(f"name.{ch}")) for ch in CHANNELS]
+        return ", ".join(f"{ch} {name}" for ch, name in names if name) or None
+
+    def _save_identity(self, model: str, guid: str, device_name: str | None) -> list[str]:
         lines: list[str] = []
         adopted = None
         now = datetime.now(timezone.utc)
@@ -1005,39 +1075,33 @@ class AmpClient(threading.Thread):
             a = s.get(DbAmp, self.amp_id)
             if a is None:
                 return []
-            described = f"{model}" + (f" “{device_name}”" if device_name else "") + (
-                f", serial {serial}" if serial else "")
-            replaced = (a.model is not None and a.model != model) or (
-                bool(a.serial) and bool(serial) and a.serial != serial)
+            described = f"{model}" + (f" “{device_name}”" if device_name else "")
+            channels = self._channel_names()
+            replaced = a.model is not None and a.model != model
             if a.model is None:
                 lines.append(f"Identified as {described} at {ip}")
             elif replaced:
                 lines.append(f"Different amplifier at this address: now {described}; was {a.model}"
-                             + (f" “{a.device_name}”" if a.device_name else "")
-                             + (f", serial {a.serial}" if a.serial else ""))
+                             + (f" “{a.device_name}”" if a.device_name else ""))
             elif a.device_name and device_name and a.device_name != device_name:
-                lines.append(f"Amp renamed “{a.device_name}” → “{device_name}”")
+                lines.append(f"Amp name was “{a.device_name}”, now “{device_name}”: "
+                             "renamed, or another amplifier at this address")
             a.model, a.guid = model, guid
             if device_name or replaced:
                 a.device_name = device_name
-            if serial or replaced:      # an unanswered request doesn't erase a known serial
-                a.serial = serial
             a.found_port, a.last_seen_at = self._port, now
             if a.auto_name and device_name:
                 old = a.name
                 if adopt_name(s, a):
                     adopted = a.name
                     log.info("amp %s is now called %s", old, a.name)
-            if not _touch_identity(s, a, ip, now):
-                if a.serial:
-                    seen = s.scalars(select(DbAmpIdentity).where(
-                        DbAmpIdentity.serial == a.serial, DbAmpIdentity.model == model)
-                        .order_by(DbAmpIdentity.last_seen.desc()).limit(1)).first()
-                    if seen is not None and (seen.dbamp_id != a.id or seen.ip != ip):
-                        where = f" ({seen.location})" if seen.location else ""
-                        lines.append(f"Serial {a.serial} was last seen as {seen.amp_name}{where} "
-                                     f"at {seen.ip}")
-                _new_identity(s, a, ip, now)
+            if not _touch_identity(s, a, ip, channels, now):
+                seen = moved_from(s, a, ip, now)
+                if seen is not None:
+                    where = f" ({seen.location})" if seen.location else ""
+                    lines.append(f"A {model} named “{device_name}” was last seen as "
+                                 f"{seen.amp_name}{where} at {seen.ip}")
+                _new_identity(s, a, ip, channels, now)
         if adopted:                      # only once it is committed
             self.amp_name = adopted
             logforward.reload()
@@ -1050,7 +1114,8 @@ class AmpClient(threading.Thread):
                 if a is None:
                     return
                 a.device_name = name[:255] or None
-                _new_identity(s, a, self.peer_ip or self.st.host, datetime.now(timezone.utc))
+                _new_identity(s, a, self.peer_ip or self.st.host, self._channel_names(),
+                              datetime.now(timezone.utc))
         self._db("saving the amp's name", save)
 
     # -- storing ---------------------------------------------------------------------
@@ -1082,6 +1147,8 @@ class AmpClient(threading.Thread):
         if self.ready:
             if self._check_at is not None and now >= self._check_at:
                 self._check_status()
+            if self._inputs_at is not None and now >= self._inputs_at:
+                self._log_inputs()
             self._clip_summary(now)
         # Everything below needs the database: one failure ends the pass, so a
         # database that hangs is waited for once and not at every step.
@@ -1122,8 +1189,8 @@ class AmpClient(threading.Thread):
                 return
             a.last_seen_at = now
             if self._identity_unsaved is None and not _touch_identity(
-                    s, a, self.peer_ip or self.st.host, now):
-                _new_identity(s, a, self.peer_ip or self.st.host, now)
+                    s, a, self.peer_ip or self.st.host, self._channel_names(), now):
+                _new_identity(s, a, self.peer_ip or self.st.host, self._channel_names(), now)
 
     def _load_monitors(self) -> None:
         now = time.monotonic()
@@ -1410,7 +1477,7 @@ def amp_view(a: DbAmp, snap: dict[str, Any] | None) -> dict[str, Any]:
         "metrics": parse_metrics(a.metrics), "interval_seconds": a.interval_seconds,
         "retention_days": a.retention_days, "warn_standby": a.warn_standby,
         "warn_preset": a.warn_preset, "kuma_push_url": a.kuma_push_url,
-        "model": a.model, "device_name": a.device_name, "serial": a.serial,
+        "model": a.model, "device_name": a.device_name,
         "status": state, "status_label": known.label if known else state.capitalize(),
         "status_text": text,
         "status_since": snap["status_since"] if snap and known else None,
@@ -1425,6 +1492,7 @@ def amp_view(a: DbAmp, snap: dict[str, Any] | None) -> dict[str, Any]:
         "channels": [{
             "channel": ch,
             "name": values.get(f"name.{ch}") or None,
+            "inputs": active_inputs(values, ch, a.model),
             "muted": values.get(f"mute.{ch}"),
             "gain": values.get(f"gain.{ch}"),
             "level": values.get(f"level.{ch}"),

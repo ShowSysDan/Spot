@@ -21,6 +21,7 @@
   // One small box per channel: its letter, coloured by the most serious thing.
   function chip(c) {
     const says = [];
+    if (c.inputs) says.push(`input ${c.inputs.join(' + ') || 'none'}`);
     if (c.error) says.push(`error: ${c.error}`);
     if (c.muted) says.push('muted');
     if (c.clip) says.push('clip');
@@ -37,11 +38,17 @@
     if (on === null || on === undefined) return '<span class="muted">—</span>';
     return on ? `<span class="amp-flag ${cls}">${text}</span>` : '<span class="muted">no</span>';
   }
+  function inputs(c) {
+    if (!c.inputs) return '<span class="muted">—</span>';
+    if (!c.inputs.length) return '<span class="amp-flag warn">none</span>';
+    const kind = { A: 'Analog', D: 'Digital', DT: 'Dante', M: 'Milan' };
+    return c.inputs.map(i => `<span title="${kind[i.slice(0, -1)]} input ${i.slice(-1)}">${esc(i)}</span>`).join(' + ');
+  }
   function channelRow(c) {
     const muted = c.muted === null || c.muted === undefined ? '<span class="muted">—</span>'
       : c.muted ? '<span class="amp-flag warn">muted</span>' : '<span class="muted">open</span>';
     return `<tr><td><strong>${c.channel}</strong></td><td>${c.name ? esc(c.name) : '<span class="muted">—</span>'}</td>` +
-      `<td>${muted}</td><td class="num">${num(c.gain)}</td><td class="num">${num(c.level)}</td>` +
+      `<td>${inputs(c)}</td><td>${muted}</td><td class="num">${num(c.gain)}</td><td class="num">${num(c.level)}</td>` +
       `<td>${flag(c.signal, 'signal', 'good')}</td><td>${flag(c.limiting, 'limiting', 'warn')}</td>` +
       `<td>${flag(c.clip, 'CLIP', 'bad')}</td>` +
       `<td>${c.error ? `<span class="amp-flag bad">${esc(c.error)}</span>` : '<span class="muted">none</span>'}</td></tr>`;

@@ -3,6 +3,20 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.18.1 — 2026-12-23
+
+No new packages: `git pull` and restart. One column is added at start-up.
+
+### Added
+- d&b amplifiers: the active input of each channel (analog or digital, and
+  which one) is shown on the amp's page and every change of it is logged.
+
+### Changed
+- d&b amplifiers: the input signal graphs are on by default for new amps.
+- d&b amplifiers: Spot no longer asks for a serial number. An amp that moves
+  is recognised by its name and model, and its channel names are kept in the
+  *Where this amplifier has been* list.
+
 ## 1.18.0 — 2026-12-23
 
 No new packages: `git pull` and restart. Two tables (`dbamps`,

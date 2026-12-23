@@ -186,7 +186,7 @@ def monitors():
 def _amp_payload(a: DbAmp) -> dict:
     v = amp_view(a, current_app.config["SPOT_AMPS"].snapshot(a.id))
     out = {k: v[k] for k in ("id", "name", "description", "location", "host", "enabled", "model",
-                             "device_name", "serial", "status", "status_text")}
+                             "device_name", "status", "status_text")}
     out["status_since"] = iso_local(v["status_since"])
     out["last_seen"] = iso_local(v["last_seen_at"])
     for k in ("connected", "standby", "preset", "preset_name", "preset_modified",

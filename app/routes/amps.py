@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from flask import abort, current_app, flash, jsonify, redirect, render_template, request, url_for
@@ -50,7 +50,7 @@ def _live(a: DbAmp) -> dict:
     """The parts of a view that change by themselves, for the pages' polling."""
     v = _view(a)
     return {k: v[k] for k in (
-        "id", "name", "model", "device_name", "serial", "status", "status_label", "status_text",
+        "id", "name", "model", "device_name", "status", "status_label", "status_text",
         "since", "since_for", "last_seen", "connected", "standby", "preset", "preset_name",
         "preset_modified", "fallback_active", "override_active", "channels")}
 
@@ -80,13 +80,16 @@ def amp_detail(aid: int):
         order = {f["dbamp_field"]: i for i, f in enumerate(dbamp.monitor_specs("", dbamp.METRIC_MAP))}
         monitors = [monitor_view(m) for m in
                     sorted(a.monitors, key=lambda m: order.get(m.dbamp_field, len(order)))]
-        # This amp's history, and other places the same unit has been seen.
+        # This amp's history, and other places an amp of its name and model was
+        # in use before (not where one is now: that is a namesake).
         same = [DbAmpIdentity.dbamp_id == aid]
-        if a.serial and a.model:
-            same.append((DbAmpIdentity.serial == a.serial) & (DbAmpIdentity.model == a.model))
+        if a.device_name and a.model:
+            gone = datetime.now(timezone.utc) - timedelta(seconds=dbamp.GONE_SECONDS)
+            same.append((DbAmpIdentity.device_name == a.device_name)
+                        & (DbAmpIdentity.model == a.model) & (DbAmpIdentity.last_seen < gone))
         history = [{
             "here": h.dbamp_id == aid, "amp_name": h.amp_name, "location": h.location, "ip": h.ip,
-            "model": h.model, "device_name": h.device_name, "serial": h.serial,
+            "model": h.model, "device_name": h.device_name, "channel_names": h.channel_names,
             "first": format_local(h.first_seen, "%Y-%m-%d %H:%M"),
             "last": format_local(h.last_seen, "%Y-%m-%d %H:%M"),
         } for h in s.scalars(select(DbAmpIdentity).where(or_(*same))
@@ -332,5 +335,5 @@ def amp_delete(aid: int):
             log.info("amplifier deleted: %s id=%d (with %d monitor(s))", a.name, aid, len(a.monitors))
             s.delete(a)
     logforward.reload()
-    flash("Amplifier deleted. Where it was seen stays on record by serial number.", "success")
+    flash("Amplifier deleted. Where it was seen stays on record.", "success")
     return redirect(url_for("web.amp_list"))

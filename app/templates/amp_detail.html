@@ -16,7 +16,6 @@
   <dt>Venue</dt><dd>{{ amp.location or '—' }}</dd>
   <dt>Address</dt><dd><code>{{ amp.host }}{% if amp.port or amp.found_port %}:{{ amp.port or amp.found_port }}{% endif %}</code></dd>
   <dt>Name on the amp</dt><dd id="device-name">{{ amp.device_name or '—' }}</dd>
-  <dt>Serial number</dt><dd id="serial">{{ amp.serial or ('not reported by this amp' if amp.model else '—') }}</dd>
   <dt>AmpPreset</dt><dd id="preset">—</dd>
   <dt>Connection</dt><dd id="link">—</dd>
   <dt>Event log to syslog</dt>
@@ -45,7 +44,8 @@
 <h2>Channels</h2>
 <div class="table-scroll">
 <table class="grid">
-  <thead><tr><th></th><th>Name</th><th>Mute</th><th class="num">Gain (dB)</th><th class="num" title="Headroom, as on the amp's level meter">Level (dB)</th>
+  <thead><tr><th></th><th>Name</th>
+    <th title="The inputs that are switched on for the channel. A = analog, D = digital, DT = Dante, M = Milan">Active input</th><th>Mute</th><th class="num">Gain (dB)</th><th class="num" title="Headroom, as on the amp's level meter">Level (dB)</th>
     <th>Input signal</th><th>Limiting</th><th>Clip</th><th>Error</th></tr></thead>
   <tbody id="channels"></tbody>
 </table>
@@ -84,11 +84,11 @@
 {% else %}
 <div class="table-scroll">
 <table class="grid">
-  <thead><tr><th>In Spot as</th><th>Venue</th><th>IP</th><th>Model</th><th>Name on the amp</th><th>Serial</th><th>First seen</th><th>Last seen</th></tr></thead>
+  <thead><tr><th>In Spot as</th><th>Venue</th><th>IP</th><th>Model</th><th>Name on the amp</th><th>Channel names</th><th>First seen</th><th>Last seen</th></tr></thead>
   <tbody>
   {% for h in history %}
     <tr><td>{{ h.amp_name }}{% if not h.here %} <span class="muted">(another entry)</span>{% endif %}</td><td>{{ h.location or '—' }}</td>
-      <td><code>{{ h.ip }}</code></td><td>{{ h.model or '—' }}</td><td>{{ h.device_name or '—' }}</td><td>{{ h.serial or '—' }}</td>
+      <td><code>{{ h.ip }}</code></td><td>{{ h.model or '—' }}</td><td>{{ h.device_name or '—' }}</td><td>{{ h.channel_names or '—' }}</td>
       <td>{{ h.first }}</td><td>{{ h.last }}</td></tr>
   {% endfor %}
   </tbody>
@@ -107,7 +107,6 @@
     set('status-detail', SpotAmps.detail(a));
     set('preset', SpotAmps.preset(a) || dash);
     if (a.device_name) set('device-name', esc(a.device_name));
-    if (a.serial) set('serial', esc(a.serial));
     set('channels', a.channels.map(SpotAmps.channelRow).join(''));
     const l = a.link;
     let text = dash;

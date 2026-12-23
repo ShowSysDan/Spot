@@ -106,6 +106,7 @@ _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("monitors", "dbamp_id",
      'INTEGER REFERENCES "{schema}".dbamps(id) ON DELETE CASCADE'),
     ("monitors", "dbamp_field", "VARCHAR(48)"),
+    ("dbamp_identities", "channel_names", "TEXT"),
 )
 
 

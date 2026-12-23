@@ -40,7 +40,7 @@ and lets you browse, query, graph, and export the data.
   vibe-checks bindability before claiming one. The user can't pick a port.
 - **d&b amplifiers** — add d&b audiotechnik amps by IP address (or a whole
   list or range). Spot keeps one read-only connection to each, logs status,
-  mutes, clips and errors, graphs every channel, remembers serial numbers,
+  mutes, clips and errors, graphs every channel, remembers where each was,
   and answers Uptime Kuma. See [d&b amplifiers](#db-amplifiers).
 - **Log monitors** — a monitor can record text lines instead of numbers.
   Logs get their own searchable, live view with an activity histogram (never
@@ -1047,13 +1047,18 @@ Each amp gets its own monitors, with the amp's venue as their location:
 
 | Monitor | Records |
 |---------|---------|
-| *amp* `events` | Log: status changes, mute / unmute, clips, channel and device errors, standby, AmpPreset changes, input fallback / override, renames, connection lost / restored, another unit at the same address |
+| *amp* `events` | Log: status changes, mute / unmute, clips, channel and device errors, standby, AmpPreset changes, active input of each channel, input fallback / override, renames, connection lost / restored, another unit at the same address |
 | *amp* `status` | 0 OK, 1 warning, 2 compromised, 3 fault, 4 offline |
 | *amp* `Ch A level` | Highest level (headroom) in each interval |
 | *amp* `Ch A clips` | Times the OVL indicator came on in each interval |
 | *amp* `Ch A limiting` | 1 while the GR indicator is on |
 | *amp* `Ch A mute` | 1 while muted |
-| *amp* `Ch A signal`, `gain` | Optional: input signal (ISP) and gain setting |
+| *amp* `Ch A signal`, `gain` | 1 while the input signal (ISP) indicator is on; gain setting (optional) |
+
+The amp's page also shows the *active input* of each channel: the inputs
+switched on for it, `A1`–`A4` analog and `D1`–`D4` digital (`DT` Dante on the
+5D, `M` Milan on the 5DM). When the amp falls back or is overridden by itself
+it reports that for the whole amp, not per channel; that is logged as well.
 
 The amp interface Spot uses has no voltage reading, so there is none here.
 A clip is logged at once; repeats on the same channel are summed up once a
@@ -1062,21 +1067,21 @@ alert on any problem, alert on the `status` monitor above 0.5. To keep the
 home page and wall display readable they are listed on the Amps pages only
 (`/wall?ids=…` can still show them); reports open from the amp's page.
 With sign-in on, an amp's event log is as public as every monitor's live
-dashboard (see [Sign-in](#sign-in)), and its lines name addresses and serial
-numbers.
+dashboard (see [Sign-in](#sign-in)), and its lines name addresses.
 
 #### Which amp is where
 
-IP address, model, device name and serial number are kept with first and last
-seen times, also after the amp is deleted from Spot. When a known serial
-number turns up at another address or entry, the event log says where it was
-before. An amp that doesn't report a serial number is still tracked by
-address, model and name.
+IP address, model, amp name and channel names are kept with first and last
+seen times, also after the amp is deleted from Spot. When an amp turns up at
+another address or entry, the event log says where one of the same name and
+model was last seen, unless an amp of that name is still in use elsewhere. So
+give amps distinct names. (Serial numbers aren't part of the control
+interface Spot uses.)
 
 #### Load on the amplifier
 
 One TCP connection per amp, and nothing is ever set. After connecting, Spot
-subscribes to about 45 values and reads each once, one request at a time;
+subscribes to about 80 values and reads each once, one request at a time;
 from then on the amp pushes changes and Spot only sends a heartbeat every
 5 seconds. A lost connection is retried after 5 seconds, slowing to every
 30. *Store values every* only affects Spot's database, not the amp.
@@ -1094,8 +1099,8 @@ Two ways; both treat everything but *OK* as down:
 - **Kuma asks Spot** (HTTP(s) monitor): `http://<spot>:6100/health/amps/<id>`
   for one amp, `/health/amps?location=Walt%20Disney%20Theater` for a venue,
   `/health/amps` for all, `/health` for Spot itself. 200 means healthy, 503
-  not; the JSON has `"status": "OK"`. No sign-in, and no addresses or serial
-  numbers in the answers. Disabled amps are left out of the lists.
+  not; the JSON has `"status": "OK"`. No sign-in, and no addresses in
+  the answers. Disabled amps are left out of the lists.
 - **Spot tells Kuma** (Push monitor): paste the push URL into the amp's
   *Advanced* settings. Spot calls it every 30 seconds and on every
   status change; keep Kuma's heartbeat interval at 60 seconds or more.

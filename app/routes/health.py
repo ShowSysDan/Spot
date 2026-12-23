@@ -7,7 +7,7 @@
 200 means healthy and 503 means not, so a plain HTTP(s) check is enough;
 the JSON body also carries `"status": "OK"` for keyword and JSON-query
 checks. No sign-in (these tools can't): the answers hold names and states
-only, never addresses, serial numbers or settings.
+only, never addresses or settings.
 """
 from __future__ import annotations
 

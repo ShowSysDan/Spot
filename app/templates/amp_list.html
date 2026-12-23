@@ -5,7 +5,7 @@
 <div class="page-head">
   <h1>Amplifiers</h1>
   <div class="page-tools">
-    {% if amps %}<input type="search" id="filter" placeholder="Name, IP, serial, venue…" aria-label="Filter amplifiers">{% endif %}
+    {% if amps %}<input type="search" id="filter" placeholder="Name, IP, model, venue…" aria-label="Filter amplifiers">{% endif %}
     {% if is_admin %}
     <a class="button" href="{{ url_for('web.amp_import') }}">Bulk import</a>
     <a class="button" href="{{ url_for('web.amp_new') }}">New amplifier</a>
@@ -30,17 +30,16 @@
   <h2 class="tile-group">{{ venue or 'No venue' }} <span class="muted">· {{ group|length }}</span></h2>
   <div class="table-scroll">
   <table class="grid amp-table">
-    <thead><tr><th>Amplifier</th><th>Status</th><th>Channels</th><th>Model</th><th>Address</th><th>Serial</th></tr></thead>
+    <thead><tr><th>Amplifier</th><th>Status</th><th>Channels</th><th>Model</th><th>Address</th></tr></thead>
     <tbody>
     {% for a in group %}
-      <tr data-amp="{{ a.id }}" data-filter="{{ (a.name ~ ' ' ~ a.host ~ ' ' ~ (a.serial or '') ~ ' ' ~ (a.model or '') ~ ' ' ~ (a.device_name or '') ~ ' ' ~ (a.location or ''))|lower }}">
+      <tr data-amp="{{ a.id }}" data-filter="{{ (a.name ~ ' ' ~ a.host ~ ' ' ~ (a.model or '') ~ ' ' ~ (a.device_name or '') ~ ' ' ~ (a.location or ''))|lower }}">
         <td><a href="{{ url_for('web.amp_detail', aid=a.id) }}">{{ a.name }}</a>
           {% if a.device_name and a.device_name != a.name %}<div class="muted">calls itself “{{ a.device_name }}”</div>{% endif %}</td>
         <td><span data-status></span><div class="muted" data-detail></div></td>
         <td class="amp-chips" data-chips></td>
         <td>{{ a.model or '—' }}</td>
         <td><code>{{ a.host }}</code></td>
-        <td>{{ a.serial or '—' }}</td>
       </tr>
     {% endfor %}
     </tbody>

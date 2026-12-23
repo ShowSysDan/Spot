@@ -106,7 +106,6 @@ class DbAmp(Base):
     # What the amp said about itself, and its last known state.
     model: Mapped[str | None] = mapped_column(String(32), nullable=True)
     device_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    serial: Mapped[str | None] = mapped_column(String(120), nullable=True)
     guid: Mapped[str | None] = mapped_column(String(32), nullable=True)
     status: Mapped[str | None] = mapped_column(String(16), nullable=True)
     status_text: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -122,7 +121,7 @@ class DbAmp(Base):
 class DbAmpIdentity(Base):
     """Which physical amplifier was seen where, and when. Kept when the
     `DbAmp` is deleted, so an amp that turns up in another rack or venue can
-    be recognised by its serial number."""
+    be recognised by its name, model and channel names."""
     __tablename__ = "dbamp_identities"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -133,7 +132,7 @@ class DbAmpIdentity(Base):
     ip: Mapped[str] = mapped_column(String(64), nullable=False)
     model: Mapped[str | None] = mapped_column(String(32), nullable=True)
     device_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    serial: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    channel_names: Mapped[str | None] = mapped_column(Text, nullable=True)   # "A Subs, B Tops"
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 

@@ -265,13 +265,13 @@ use with `/stats` and `/series`.
 {
   "id": 1, "name": "FOH Left", "location": "Walt Disney Theater",
   "host": "10.20.30.41", "enabled": true,
-  "model": "D80", "device_name": "FOH Left", "serial": "Z1234.001",
+  "model": "D80", "device_name": "FOH Left",
   "status": "compromised", "status_text": "Channel B: Overtemperature",
   "status_since": "2026-12-23T08:34:27-05:00", "last_seen": "2026-12-23T08:35:01-05:00",
   "connected": true, "standby": false,
   "preset": 3, "preset_name": "Main", "preset_modified": false,
   "fallback_active": false, "override_active": false,
-  "channels": [{"channel": "A", "name": "Subs", "muted": false, "gain": 0.0, "level": -12.5,
+  "channels": [{"channel": "A", "name": "Subs", "inputs": ["D1"], "muted": false, "gain": 0.0, "level": -12.5,
                 "signal": true, "limiting": false, "clip": false, "error": null}],
   "monitors": {"events": 10, "status": 11, "level.A": 12}
 }
@@ -280,6 +280,10 @@ use with `/stats` and `/series`.
 `status` is `ok`, `warning`, `compromised`, `fault`, `offline`, `starting`
 (Spot is connecting) or `disabled`. Channel values are `null` while the amp
 isn't connected, or when a channel has no such setting (combined channels).
+`inputs` lists the inputs switched on for the channel: `A1`–`A4` analog,
+`D1`–`D4` digital (`DT…` Dante on the 5D, `M…` Milan on the 5DM). It is the
+routing set on the amp; `fallback_active` and `override_active` tell whether
+the amp has switched by itself.
 
 For uptime monitors there are simpler checks without a key: see *Uptime
 Kuma* in the README.
