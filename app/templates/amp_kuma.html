@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Uptime Kuma — Spot{% endblock %}
+{% block content %}
+<h1>Uptime Kuma</h1>
+<p class="muted">Make one Kuma monitor for each venue. The monitor is <strong>down</strong> when an amplifier in the venue is offline,
+  has an error, or has a channel error. A warning, for example standby, does not make the monitor go down.</p>
+<p class="muted">For each venue, use one of these methods:</p>
+<ul class="muted">
+  <li><strong>Kuma polls Spot.</strong> Make a Kuma monitor of type <em>HTTP(s)</em> with the health address.</li>
+  <li><strong>Spot pushes to Kuma.</strong> Make a Kuma monitor of type <em>Push</em>, and paste its push URL here.
+    In Kuma, set the heartbeat interval to 60 seconds or more. Spot sends the status at intervals of 30 seconds and at each change.
+    With this method, Kuma also shows the names of the amplifiers that are down or have a warning.</li>
+</ul>
+<form method="post" class="form wide-form">
+  <div class="table-scroll">
+  <table class="grid">
+    <thead><tr><th>Venue</th><th>Status</th><th>Health address</th><th>Push URL (optional)</th></tr></thead>
+    <tbody>
+    {% for v in venues %}
+      <tr>
+        <td>{{ v.name or 'All amplifiers' }}</td>
+        <td>{% if v.health.up %}<span class="badge ok">up</span>{% else %}<span class="badge bad">down</span>{% endif %}
+          <div class="muted">{{ v.health.message }}</div></td>
+        <td><code>{{ v.address }}</code></td>
+        <td><input type="hidden" name="venue" value="{{ v.name }}">
+          <input type="text" name="push_url" maxlength="1000" value="{{ v.push_url }}" placeholder="https://kuma.example/api/push/…"
+                 aria-label="Push URL for {{ v.name or 'all amplifiers' }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if no_venue %}<p class="muted">Amplifiers without a venue: {{ no_venue }}. Only “All amplifiers” includes them.</p>{% endif %}
+  <div class="row">
+    <button type="submit" class="primary">Save</button>
+    <a href="{{ url_for('web.amp_list') }}" class="button">Cancel</a>
+  </div>
+</form>
+{% endblock %}

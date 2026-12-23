@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import collections
 import ipaddress
+import json
 import logging
 import random
 import threading
@@ -58,7 +59,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import or_, select
@@ -69,7 +70,7 @@ from . import logforward, ocp1
 from .config import Config
 from .db import session_scope
 from .ingest import MalformedData, store_reading, store_values
-from .models import DbAmp, DbAmpIdentity, Monitor
+from .models import DbAmp, DbAmpIdentity, Monitor, Setting
 from .notify import http_request
 from .workers import WorkerRegistry
 
@@ -209,8 +210,12 @@ STATUSES: dict[str, Status] = {s.key: s for s in (
 )}
 
 
-def device_status(v: dict[str, Any], warn_standby: bool = False,
-                  warn_preset: bool = False) -> tuple[str, str]:
+# The states that uptime checks report as "up": a warning needs a look, but the
+# amp works. Errors (compromised, fault) and offline are "down".
+UP_STATES = ("ok", "warning")
+
+
+def device_status(v: dict[str, Any], warn_preset: bool = False) -> tuple[str, str]:
     """(status key, text) from an online amp's values, most serious first."""
     if v.get("device_error"):
         return "fault", v.get("device_error_text") or "Unknown device error"
@@ -220,7 +225,7 @@ def device_status(v: dict[str, Any], warn_standby: bool = False,
     if v.get("general_error"):
         return "fault", v.get("device_error_text") or "Unknown device error"
     if v.get("power_ok") is False:
-        return ("warning" if warn_standby else "ok"), "Amplifier in standby"
+        return "warning", "Amplifier in standby"
     if warn_preset and (v.get("preset_modified") or 0) > 0:
         return "warning", "AmpPreset modified"
     return "ok", "OK"
@@ -566,12 +571,11 @@ class AmpSettings:
     host: str
     port: int | None
     interval: int
-    warn_standby: bool
     warn_preset: bool
 
     @classmethod
     def of(cls, a: DbAmp) -> "AmpSettings":
-        return cls(a.id, a.name, a.host, a.port, a.interval_seconds, a.warn_standby, a.warn_preset)
+        return cls(a.id, a.name, a.host, a.port, a.interval_seconds, a.warn_preset)
 
 
 class AmpClient(threading.Thread):
@@ -991,7 +995,7 @@ class AmpClient(threading.Thread):
         status text names only the first)."""
         self._check_at = None
         v = self.values
-        status = device_status(v, self.st.warn_standby, self.st.warn_preset)
+        status = device_status(v, self.st.warn_preset)
         # After a restart of Spot, errors it had already logged aren't news.
         known = self.status is None and self._stored_status == status
         for ch in CHANNELS:
@@ -1297,29 +1301,44 @@ class AmpClient(threading.Thread):
 
 KUMA_INTERVAL = 30          # half of a Kuma push monitor's usual 60 s heartbeat
 KUMA_TIMEOUT = 5
+KUMA_MAX_MESSAGE = 1000      # keeps the URL below the usual 8 kB limit
+VENUE_URLS_KEY = "kuma_venue_push"       # settings row: {venue: push URL}, "" = all venues
+
+Target = tuple[str, Any]                 # ("amp", id) or ("venue", name)
+
+
+def venue_push_urls(s: Session) -> dict[str, str]:
+    row = s.get(Setting, VENUE_URLS_KEY)
+    return json.loads(row.value) if row is not None else {}
+
+
+def save_venue_push_urls(s: Session, urls: dict[str, str]) -> None:
+    s.merge(Setting(key=VENUE_URLS_KEY, value=json.dumps(urls)))
 
 
 def kuma_url(base: str, up: bool, msg: str, ping: float | None) -> str:
     """An Uptime Kuma push URL (as copied, query string or not) with this status."""
     parts = urlsplit(base)
-    query = {"status": "up" if up else "down", "msg": msg[:200],
+    query = {"status": "up" if up else "down", "msg": msg[:KUMA_MAX_MESSAGE],
              "ping": f"{ping:.0f}" if ping is not None else ""}
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
 
 
 class KumaPusher(threading.Thread):
-    """Calls each amp's Uptime Kuma push URL every 30 seconds and as soon as its
-    status changes. If Spot itself dies, the calls stop and Kuma reports it."""
+    """Calls the Uptime Kuma push URLs of amps and venues every 30 seconds and as
+    soon as their status changes. If Spot itself dies, the calls stop and Kuma
+    reports it."""
 
     def __init__(self, manager: "AmpManager"):
         super().__init__(daemon=True, name="dbamp-kuma")
         self._manager = manager
         self._stop_event = threading.Event()
-        self._urls: dict[int, str] = {}
+        self._urls: dict[Target, str] = {}
+        self._rows: list[AmpRow] = []
         self._loaded = 0.0
-        self._sent: dict[int, tuple[float, str]] = {}      # amp -> (when, status)
-        self._busy: set[int] = set()
-        self._failing: set[int] = set()
+        self._sent: dict[Target, tuple[float, str]] = {}   # target -> (when, state)
+        self._busy: set[Target] = set()
+        self._failing: set[Target] = set()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -1340,32 +1359,54 @@ class KumaPusher(threading.Thread):
         if not self._loaded or now - self._loaded > 60:
             self._loaded = now
             with session_scope() as s:
-                self._urls = dict(s.execute(select(DbAmp.id, DbAmp.kuma_push_url).where(
-                    DbAmp.enabled.is_(True), DbAmp.kuma_push_url.is_not(None))).all())
-        for amp_id, url in self._urls.items():
-            snap = self._manager.snapshot(amp_id)
-            if snap is None or snap["status"] is None or amp_id in self._busy:
+                urls: dict[Target, str] = {("amp", i): url for i, url in s.execute(
+                    select(DbAmp.id, DbAmp.kuma_push_url).where(
+                        DbAmp.enabled.is_(True), DbAmp.kuma_push_url.is_not(None)))}
+                venues = venue_push_urls(s)
+                self._rows = amp_rows(s, DbAmp.enabled.is_(True)) if venues else []
+            urls.update({("venue", v): url for v, url in venues.items()})
+            self._urls = urls
+        for target, url in self._urls.items():
+            if target in self._busy:
                 continue
-            last = self._sent.get(amp_id)
-            if last and last[1] == snap["status"] and now - last[0] < KUMA_INTERVAL:
+            up, state, message, ping = self._read(target)
+            if state is None:
                 continue
-            self._sent[amp_id] = (now, snap["status"])
-            self._busy.add(amp_id)
-            pool.submit(self._push, amp_id, kuma_url(
-                url, snap["status"] == "ok", snap["status_text"], snap["rtt_ms"]))
+            last = self._sent.get(target)
+            if last and last[1] == state and now - last[0] < KUMA_INTERVAL:
+                continue
+            self._sent[target] = (now, state)
+            self._busy.add(target)
+            pool.submit(self._push, target, kuma_url(url, up, message, ping))
 
-    def _push(self, amp_id: int, url: str) -> None:
+    def _read(self, target: Target) -> tuple[bool, str | None, str, float | None]:
+        """(up, state, message, ping). A changed state is sent straight away;
+        None means there is nothing to say yet."""
+        kind, key = target
+        if kind == "venue":
+            rows = [r for r in self._rows if not key or r.location == key]
+            g = group_health([amp_health(r, self._manager.snapshot(r.id)) for r in rows])
+            return g["up"], g["message"], g["message"], None
+        snap = self._manager.snapshot(key)
+        if snap is None or snap["status"] is None:
+            return False, None, "", None
+        return snap["status"] in UP_STATES, snap["status"], snap["status_text"], snap["rtt_ms"]
+
+    def _push(self, target: Target, url: str) -> None:
+        name = f"{target[0]} {target[1] or '(all)'}"
         try:
             _status, err = http_request(url, "GET", None, timeout=KUMA_TIMEOUT)
-            if err and amp_id not in self._failing:
-                self._failing.add(amp_id)
+            if err and target not in self._failing:
+                self._failing.add(target)
                 # Without the URL: its path holds the push token.
-                log.warning("Uptime Kuma push for amp id=%d failed: %s", amp_id, err)
-            elif not err and amp_id in self._failing:
-                self._failing.discard(amp_id)
-                log.info("Uptime Kuma push for amp id=%d works again", amp_id)
+                if urlsplit(url).path in err:
+                    err = "the push URL is not correct"
+                log.warning("Uptime Kuma push for %s failed: %s", name, err)
+            elif not err and target in self._failing:
+                self._failing.discard(target)
+                log.info("Uptime Kuma push for %s works again", name)
         finally:
-            self._busy.discard(amp_id)
+            self._busy.discard(target)
 
 
 # ---------------------------------------------------------------------------
@@ -1440,6 +1481,10 @@ class AmpManager:
         if client is not None:
             client.refresh_monitors()
 
+    def reload_push(self) -> None:
+        """The venue push URLs changed."""
+        self._kuma.reload()
+
     def shutdown(self) -> None:
         self._kuma.stop()
         self._heartbeat.stop()
@@ -1464,6 +1509,71 @@ def current_state(enabled: bool, snap: dict[str, Any] | None) -> tuple[str, str]
     return snap["status"], snap["status_text"]
 
 
+# While Spot connects (after a restart, or an amp's settings changed) the last
+# known status stands in, so that Spot's own restarts don't look like failures.
+STARTING_GRACE = 120
+
+
+class AmpRow(NamedTuple):
+    """What a health check needs from the database."""
+    id: int
+    name: str
+    host: str
+    location: str | None
+    enabled: bool
+    status: str | None
+    status_text: str | None
+
+
+def amp_rows(s: Session, *where: Any) -> list[AmpRow]:
+    return [AmpRow(*r) for r in s.execute(
+        select(DbAmp.id, DbAmp.name, DbAmp.host, DbAmp.location, DbAmp.enabled,
+               DbAmp.status, DbAmp.status_text).where(*where).order_by(DbAmp.name))]
+
+
+def _public_name(amp_id: int, name: str, host: str) -> str:
+    """An amp's name without its address: Spot adds it to tell same-named
+    amps apart, and uses it alone until an unnamed amp has answered."""
+    name = name.replace(f"({host[:17]})", f"#{amp_id}")
+    return f"Amplifier #{amp_id}" if host.lower() in name.lower() else name
+
+
+def amp_health(r: AmpRow, snap: dict[str, Any] | None) -> dict[str, Any]:
+    """One amp for a health check: names and states only, never its address."""
+    state, message = current_state(r.enabled, snap)
+    if state == "starting" and r.status and (snap is None or snap["age"] < STARTING_GRACE):
+        state, message = r.status, r.status_text or ""
+    if state == "offline":
+        message = "No connection to the amplifier"     # the full text has its address
+    return {"id": r.id, "name": _public_name(r.id, r.name, r.host), "location": r.location,
+            "up": state in UP_STATES, "status": state.upper(), "message": message}
+
+
+def group_health(amps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Several amps as one: down when one of them is offline or has an error.
+    Warnings are named but leave it up."""
+    if not amps:
+        # A misspelt venue must not look healthy.
+        return {"up": False, "status": "UNKNOWN", "total": 0, "problems": 0, "warnings": 0,
+                "message": "There are no enabled amplifiers here"}
+
+    def names(items: list[dict[str, Any]]) -> str:
+        return "; ".join(f"{a['name']}: " + ("offline" if a["status"] == "OFFLINE" else a["message"])
+                         for a in items[:20])
+
+    # One just added, and not heard from yet, isn't a problem of its venue.
+    down = [a for a in amps if not a["up"] and a["status"] != "STARTING"]
+    warn = [a for a in amps if a["status"] == "WARNING"]
+    ok = sum(a["status"] == "OK" for a in amps)
+    parts = [f"{len(down)} of {len(amps)} down ({names(down)})"] if down else []
+    parts.append(f"{ok} of {len(amps)} OK")
+    if warn:
+        parts.append(f"{len(warn)} warning{'' if len(warn) == 1 else 's'} ({names(warn)})")
+    return {"up": not down, "status": "PROBLEM" if down else "WARNING" if warn else "OK",
+            "message": ", ".join(parts), "total": len(amps), "problems": len(down),
+            "warnings": len(warn)}
+
+
 def amp_view(a: DbAmp, snap: dict[str, Any] | None) -> dict[str, Any]:
     """An amp's row and what its client knows right now, as plain data."""
     state, text = current_state(a.enabled, snap)
@@ -1475,8 +1585,8 @@ def amp_view(a: DbAmp, snap: dict[str, Any] | None) -> dict[str, Any]:
         "port": a.port, "found_port": a.found_port, "location": a.location,
         "enabled": a.enabled, "auto_name": a.auto_name,
         "metrics": parse_metrics(a.metrics), "interval_seconds": a.interval_seconds,
-        "retention_days": a.retention_days, "warn_standby": a.warn_standby,
-        "warn_preset": a.warn_preset, "kuma_push_url": a.kuma_push_url,
+        "retention_days": a.retention_days, "warn_preset": a.warn_preset,
+        "kuma_push_url": a.kuma_push_url,
         "model": a.model, "device_name": a.device_name,
         "status": state, "status_label": known.label if known else state.capitalize(),
         "status_text": text,

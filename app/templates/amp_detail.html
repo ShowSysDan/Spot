@@ -24,7 +24,7 @@
         {% else %}<span class="off">on, but there is no server</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
       {% else %}<span class="muted">off</span>{% endif %}</dd>
   <dt>Uptime Kuma</dt>
-  <dd><code>{{ request.host_url }}health/amps/{{ amp.id }}</code> <span class="muted">gives 200 when the status is OK, and 503 when it is not</span>
+  <dd><code>{{ request.host_url }}health/amps/{{ amp.id }}</code> <span class="muted">gives 200 for <em>OK</em> and <em>Warning</em>, and 503 for all other statuses</span>
     {% if amp.kuma_push_url %}<div class="muted">Spot also pushes the status to Uptime Kuma at intervals of 30 seconds</div>{% endif %}</dd>
 </dl>
 

@@ -43,7 +43,7 @@ ADMIN_ENDPOINTS = {
     "web.monitor_purge", "web.monitor_clear_data",
     "web.modbus_new", "web.modbus_edit", "web.modbus_delete",
     "web.tempest_new", "web.tempest_edit", "web.tempest_delete",
-    "web.amp_new", "web.amp_edit", "web.amp_import", "web.amp_delete",
+    "web.amp_new", "web.amp_edit", "web.amp_import", "web.amp_delete", "web.amp_kuma",
     "web.alert_action_new", "web.alert_action_edit", "web.alert_action_delete",
 }
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")

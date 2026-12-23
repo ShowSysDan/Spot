@@ -98,6 +98,7 @@ class DbAmp(Base):
     # Channel values are stored at most this often.
     interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # No longer used (standby is always a warning); kept for older databases.
     warn_standby: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     warn_preset: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     kuma_push_url: Mapped[str | None] = mapped_column(Text, nullable=True)

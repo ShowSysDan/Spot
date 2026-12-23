@@ -156,7 +156,6 @@ def _shared_fields() -> dict:
         location=_form_str("location")[:120] or None,
         metrics=",".join(dbamp.parse_metrics(request.form.getlist("metrics"))),
         interval_seconds=interval, retention_days=retention,
-        warn_standby=bool(request.form.get("warn_standby")),
         warn_preset=bool(request.form.get("warn_preset")),
         enabled=bool(request.form.get("enabled")))
 
@@ -192,13 +191,7 @@ def _save_amp(aid: int | None):
     _check(dbamp.valid_host(host), "The address must be the IP address or the host name of the amp.")
     _check(port is None or 1 <= port <= 65535, "The port must be 1–65535, or empty.")
     kuma = _form_str("kuma_push_url") or None
-    if kuma:
-        try:
-            parts = urlsplit(kuma)
-            ok = parts.scheme in ("http", "https") and bool(parts.hostname) and len(kuma) <= 1000
-        except ValueError:
-            ok = False
-        _check(ok, "The Uptime Kuma push URL must be an http(s) URL.")
+    _check(kuma is None or _push_url_ok(kuma), "The Uptime Kuma push URL must be an http(s) URL.")
     fields = dict(_shared_fields(), host=host, port=port, kuma_push_url=kuma,
                   description=_form_str("description") or None)
     with session_scope() as s:
@@ -211,10 +204,14 @@ def _save_amp(aid: int | None):
         a.auto_name = not name
         # Blank: a stand-in until the amp says its name (if it hasn't yet).
         by_itself = not name and aid is not None and bool(a.device_name)
-        name = name or old_name or host[:dbamp.MAX_NAME]
+        # An amp still named after its address follows the new address.
+        by_address = aid is not None and old_name == a.host[:dbamp.MAX_NAME]
+        name = name or (old_name if not by_address else None) or host[:dbamp.MAX_NAME]
         _check(not dbamp.name_taken(s, name, aid),
                f"A different amplifier or its monitors use the name “{name}”.")
         a.name = name
+        if aid is not None and fields["enabled"] and not a.enabled:
+            a.status = a.status_text = None
         for k, v in fields.items():
             setattr(a, k, v)
         if aid is None:
@@ -242,6 +239,54 @@ def _amp_at(s, host: str, port: int | None, aid: int | None = None) -> DbAmp | N
         if a.host.lower() == host.lower() and (port is None or a.port is None or a.port == port):
             return a
     return None
+
+
+def _push_url_ok(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme in ("http", "https") and bool(parts.hostname) and len(url) <= 1000
+                and all("!" <= c <= "~" for c in url))
+    except ValueError:
+        return False
+
+
+@bp.route("/amps/kuma", methods=["GET", "POST"])
+def amp_kuma():
+    """One Uptime Kuma monitor for each venue: the address to poll, or a push URL."""
+    return _save_kuma() if request.method == "POST" else _kuma_page()
+
+
+def _kuma_page():
+    with session_scope() as s:
+        rows = dbamp.amp_rows(s, DbAmp.enabled.is_(True))
+        urls = dbamp.venue_push_urls(s)
+    states = [dbamp.amp_health(r, _amps().snapshot(r.id)) for r in rows]
+    # A venue whose amps are gone stays listed while it has a push URL.
+    names = sorted({x["location"] for x in states if x["location"]} | {v for v in urls if v},
+                   key=str.lower)
+    venues = [{
+        "name": v, "push_url": urls.get(v, ""),
+        "health": dbamp.group_health([x for x in states if not v or x["location"] == v]),
+        "address": url_for("health.amps", location=v or None, _external=True),
+    } for v in ["", *names]]
+    return render_template("amp_kuma.html", venues=venues,
+                           no_venue=sum(not x["location"] for x in states))
+
+
+@_form_view
+def _save_kuma():
+    names, given = request.form.getlist("venue"), request.form.getlist("push_url")
+    urls = {v.strip()[:120]: u.strip() for v, u in zip(names, given)}
+    for v, u in urls.items():
+        _check(not u or _push_url_ok(u), f"The push URL of “{v or 'All amplifiers'}” must be an http(s) URL.")
+    with session_scope() as s:
+        # Venues that came up after this page was opened keep their URL.
+        merged = {**dbamp.venue_push_urls(s), **urls}
+        dbamp.save_venue_push_urls(s, {v: u for v, u in merged.items() if u})
+    log.info("Uptime Kuma push URLs saved for %d venue(s)", sum(bool(u) for u in merged.values()))
+    _amps().reload_push()
+    flash("Spot saved the Uptime Kuma settings.", "success")
+    return redirect(url_for("web.amp_kuma"))
 
 
 @bp.route("/amps/import", methods=["GET", "POST"])
@@ -319,6 +364,8 @@ def amp_toggle(aid: int):
     with session_scope() as s:
         a = _get_amp_or_404(s, aid)
         a.enabled = not a.enabled
+        if a.enabled:       # what it was before it was disabled says nothing now
+            a.status = a.status_text = None
         settings, enabled = dbamp.AmpSettings.of(a), a.enabled
         log.info("amplifier %s: %s id=%d", "enabled" if enabled else "disabled", a.name, aid)
     _amps().apply(settings, enabled)

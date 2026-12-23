@@ -31,8 +31,6 @@
 </fieldset>
 <fieldset class="group">
   <legend>Status and events</legend>
-  <label class="checkbox"><input type="checkbox" name="warn_standby" {% if on('warn_standby', False) %}checked{% endif %}>
-    Standby counts as a warning</label>
   <label class="checkbox"><input type="checkbox" name="warn_preset" {% if on('warn_preset', False) %}checked{% endif %}>
     A modified AmpPreset counts as a warning</label>
   <label class="checkbox"><input type="checkbox" name="syslog_forward" {% if on('syslog_forward', False) %}checked{% endif %}>

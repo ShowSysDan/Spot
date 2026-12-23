@@ -99,6 +99,8 @@ button.link.danger { color: var(--danger); }
   outline: none; border-color: var(--accent);
 }
 .form input.readonly-input { background: var(--bg); color: var(--muted); cursor: not-allowed; }
+.form.wide-form { max-width: none; }
+.wide-form td input[type=text] { width: 100%; min-width: 14rem; }
 .form .checkbox { display: flex; align-items: center; gap: 0.5rem; }
 .form .row { display: flex; gap: 0.6rem; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: end; max-width: none; }

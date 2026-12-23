@@ -2,7 +2,7 @@
 
 **Data acquisition, down to the last spot.**
 
-Current version: **1.18.2** — refer to [CHANGELOG.md](CHANGELOG.md). Spot shows
+Current version: **1.19.0** — refer to [CHANGELOG.md](CHANGELOG.md). Spot shows
 its version in the footer of the web UI and on all PDF reports. It also writes
 the version to the log at startup.
 
@@ -395,7 +395,7 @@ migration is necessary.
 | `/setup/logging` | Setup → Logging & syslog | Syslog destination / transport / app name / facility, what to log, recent log |
 | `/modbus`, `/modbus/new`, `/modbus/<id>` | Setup → Modbus devices | Modbus TCP sensors that Spot polls |
 | `/tempest`, `/tempest/new`, `/tempest/<id>` | Setup → Tempest weather stations | Tempest hubs that Spot receives through UDP. Live view of the data that each hub sends |
-| `/amps`, `/amps/new`, `/amps/import`, `/amps/<id>` | Amps | d&b amplifiers by venue: status, channels, events, graphs, all locations of each unit |
+| `/amps`, `/amps/new`, `/amps/import`, `/amps/kuma`, `/amps/<id>` | Amps | d&b amplifiers by venue: status, channels, events, graphs, all locations of each unit |
 | `/health`, `/health/amps`, `/health/amps/<id>` | — | Health checks for Uptime Kuma and equivalent tools (no sign-in) |
 | `/storage` | Setup → Storage | Database size and rows for each monitor |
 | `/login`, `/logout` | your name, *Sign out* | Family sign-in (only while `SPOT_AUTH_DB_SCHEMA` is set) |
@@ -1180,10 +1180,13 @@ does not show a voltage. Spot records a clip in the log immediately. If there ar
 more clips on the same channel, Spot records their total one time each minute.
 
 These monitors operate the same as all other monitors (graphs, reports, alerts).
-To get an alert for all problems, set an alert on the `status` monitor for values
-above 0.5. To keep the home page and the wall display easy to read, Spot shows
-these monitors only on the Amps pages. But `/wall?ids=…` can show them. You can
-open the reports from the page of the amp.
+To get an alert for amps that are offline or have an error, set an alert on the
+`status` monitor for values above 1.5. Then standby and other warnings do not
+cause an alert.
+
+To keep the home page and the wall display easy to read, Spot shows these
+monitors only on the Amps pages. But `/wall?ids=…` can show them. You can open
+the reports from the page of the amp.
 
 When sign-in is on, the event log of an amp is as public as the live dashboard
 of each monitor (refer to [Sign-in](#sign-in)). The lines in this log contain
@@ -1220,25 +1223,55 @@ The host name is the name of the amp, and the app name is `dbamp`.
 
 #### Uptime Kuma
 
-There are two methods. In each method, Kuma shows "down" for each status
-that is not *OK*:
+Kuma shows "down" when an amp is offline, has an error, or has a channel error.
+Standby and a modified AmpPreset are only warnings. Kuma continues to show "up"
+for them.
+
+| Status of the amp | Kuma |
+|-------------------|------|
+| OK | up |
+| Warning (standby, or a modified AmpPreset if you select its checkbox) | up |
+| Compromised (channel error) | down |
+| Fault (device error) | down |
+| Offline | down |
+
+**One monitor for each venue.** Go to **Amps → Uptime Kuma** (administrators
+only). This page shows each venue with its status, its health address and a field
+for a push URL. A venue is down when one of its amps is down. The status message
+gives the names of the amps, for example `1 of 6 down (FOH Left: offline), 4 of 6 OK, 1 warning (Sub 3:
+Amplifier in standby)`.
+
+There are two methods:
 
 - **Kuma polls Spot** (HTTP(s) monitor). Use one of these URLs:
-  - `http://<spot>:6100/health/amps/<id>` for one amp
   - `/health/amps?location=Walt%20Disney%20Theater` for a venue
   - `/health/amps` for all amps
+  - `http://<spot>:6100/health/amps/<id>` for one amp
   - `/health` for Spot itself.
 
-  200 means that the status is OK, and 503 means that it is not OK. The JSON
-  contains `"status": "OK"`. Sign-in is not necessary, and the responses do not
-  contain addresses. The lists do not include disabled amps.
-- **Spot pushes to Kuma** (Push monitor). Paste the push URL into the *Advanced*
-  settings of the amp. Spot sends a request to this URL at intervals of 30 seconds
-  and at each status change. Keep the heartbeat interval of Kuma at 60 seconds or
-  more.
+  200 means "up", and 503 means "down". A venue without enabled amps, or an
+  incorrect venue name, gives 404, which is also "down". The URL for one amp gives
+  503 if the amp is disabled or if Spot does not have its status.
 
-Standby and a modified AmpPreset count as OK, unless you select their checkboxes
-in the settings of the amp.
+  Kuma shows only the HTTP code for this type of monitor. The status message is in
+  the JSON.
+
+  The JSON contains `"up": true` or
+  `"up": false`. Do not use a keyword monitor that looks for `"status": "OK"`.
+  The status is `WARNING` when an amp is in standby. Sign-in is not
+  necessary, and the responses do not contain addresses. The lists do not include
+  disabled amps.
+- **Spot pushes to Kuma** (Push monitor). For a venue, paste the push URL on the
+  **Amps → Uptime Kuma** page. For one amp, paste it into the *Advanced* settings
+  of the amp. Spot sends a request to this URL at intervals of 30 seconds and at
+  each status change. Kuma then also shows the status message. Keep the heartbeat
+  interval of Kuma at 60 seconds or more.
+
+Kuma sends a notification when a monitor changes between "up" and "down". If a
+venue is down and a second amp in that venue goes offline, Kuma does not send
+another notification by default. If you must have a notification for each amp, make
+one monitor for each amp. Then put these monitors in a Kuma monitor of type
+*Group*.
 
 ### Reports
 

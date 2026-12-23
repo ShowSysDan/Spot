@@ -3,6 +3,33 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.19.0 — 2026-12-23
+
+No new packages, no database change: `git pull` and restart.
+
+### Added
+- **Uptime Kuma for each venue.** The new page *Amps → Uptime Kuma* shows the
+  status and the health address of each venue, and has a push URL for each venue.
+  A push message gives the names of the amps that are down or have a warning.
+
+### Changed
+- Health checks and Kuma pushes are "down" when an amp is offline, has an
+  error or has a channel error. Warnings (standby, modified AmpPreset) are "up".
+- Standby is now always a warning. The setting for it is removed. If you have an
+  alert on the `status` monitor of an amp for values above 0.5, change it to
+  1.5, or standby will cause an alert.
+- A push message can have 1000 characters (it was 200).
+- The JSON of the health checks contains `up`. The status of an amp in standby is
+  `WARNING`, not `OK`. Thus, a keyword check for `"status": "OK"` will fail for it.
+
+### Fixed
+- After you enable an amp again, health checks do not use its status from before
+  it was disabled.
+- A push URL with a space or a special character is refused. Before, an error for
+  such a URL could put its token in the log.
+- An amp that has its address as its name gets the new address as its name when you
+  change the address.
+
 ## 1.18.2 — 2026-12-23
 
 No new packages, no database change: `git pull` and restart.
