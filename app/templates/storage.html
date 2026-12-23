@@ -22,12 +22,12 @@
 
 <h2>Per-monitor</h2>
 <p class="muted">
-  Estimated bytes are a proportional split of the readings table size by row count.
-  Accuracy is within a few percent unless one monitor's labels are unusually long.
+  Spot divides the size of the readings table in proportion to the number of rows of each monitor to get the estimated bytes.
+  The error is only a small percentage, unless the labels of one monitor are unusually long.
   {% if overview.default_retention_days %}
-    Global default retention: <strong>{{ overview.default_retention_days }} days</strong>.
+    The global default retention is <strong>{{ overview.default_retention_days }} days</strong>.
   {% else %}
-    No global default retention configured.
+    There is no global default retention.
   {% endif %}
 </p>
 

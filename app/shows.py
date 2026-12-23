@@ -213,8 +213,8 @@ def deliver_show(cfg: Config, show_id: int, now: datetime | None = None,
         if show is None:
             return "show not found"
         if manual and early and not errors:
-            show.delivery_status = (f"preview sent {format_local(now, '%H:%M')}; "
-                                    "the final report still goes out after the show")
+            show.delivery_status = (f"preview sent {format_local(now, '%H:%M')}. "
+                                    "Spot will also send the final report after the show")
             log.info("show report preview sent show=%s", show.name)
             return None
         show.delivery_attempts += 1

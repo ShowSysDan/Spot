@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Import amplifiers — Spot{% endblock %}
+{% block content %}
+<h1>Import amplifiers</h1>
+{% if result %}
+<div class="flash {{ 'flash-success' if result.added else 'flash-error' }}">
+  {{ result.added|length }} amplifier{{ '' if result.added|length == 1 else 's' }} added{% if result.skipped %}, {{ result.skipped|length }} skipped{% endif %}.
+  {% if result.added %}<a href="{{ url_for('web.amp_list') }}">See the amplifiers</a>{% endif %}
+</div>
+{% if result.added %}
+<table class="grid">
+  <thead><tr><th>Address</th><th>Model</th><th>Name</th><th>Venue</th></tr></thead>
+  <tbody>{% for a in result.added %}
+    <tr><td><a href="{{ url_for('web.amp_detail', aid=a.id) }}"><code>{{ a.host }}</code></a></td><td>{{ a.model or '—' }}</td>
+      <td>{% if a.name == a.host %}<span class="muted">will get the name on the amp</span>{% else %}{{ a.name }}{% endif %}</td><td>{{ a.location or '—' }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% endif %}
+{% if result.errors or result.skipped %}
+<h2>Not added</h2>
+<ul class="events">{% for e in result.errors + result.skipped %}<li>{{ e }}</li>{% endfor %}</ul>
+{% endif %}
+<h2>Import more</h2>
+{% endif %}
+{% set posted = form|length > 0 %}
+{% macro cur(name, default) %}{{ form[name] if posted and name in form else default }}{% endmacro %}
+{% macro on(name, default) %}{% if (name in form if posted else default) %}1{% endif %}{% endmacro %}
+{% set chosen_metrics = form.getlist('metrics') if posted else default_metrics %}
+<form method="post" class="form" id="import-form">
+  <label>Addresses, one per line
+    <textarea name="addresses" rows="9" required placeholder="10.20.30.41&#10;10.20.30.42, FOH Left, Walt Disney Theater&#10;10.20.30.50-65&#10;10.20.31.0/24">{{ text }}</textarea>
+    <small class="muted">On each line, type an IP address, a range <code>10.20.30.50-65</code>, or a network <code>10.20.31.0/24</code>.
+      After an IP address, you can add a name and a venue. Put commas between them, or paste cells from a spreadsheet.
+      The maximum is {{ max_import }} addresses in one import. If an amp has no name here, Spot uses the device name from the amp.
+      Spot skips the addresses that it had before the import.</small>
+  </label>
+  <label class="checkbox"><input type="checkbox" name="only_answering" {% if on('only_answering', True) %}checked{% endif %}>
+    Only add addresses where a d&amp;b amplifier answers now</label>
+  <small class="muted">To add amps that are off or are not on the network, clear this checkbox.</small>
+  {% include "_amp_options.html" %}
+  <div class="row">
+    <button type="submit" class="primary">Import</button>
+    <a href="{{ url_for('web.amp_list') }}" class="button">Cancel</a>
+  </div>
+</form>
+<script>
+document.getElementById('import-form').addEventListener('submit', e => {
+  const b = e.target.querySelector('button.primary');
+  b.disabled = true; b.textContent = 'Spot tries to find amplifiers…';
+});
+</script>
+{% endblock %}

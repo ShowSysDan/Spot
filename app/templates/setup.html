@@ -6,17 +6,22 @@
 <section class="setup-grid">
   <a class="card setup-card" href="{{ url_for('web.modbus_list') }}">
     <h3>Modbus devices</h3>
-    <p class="muted">Polled Modbus TCP sensors (temperature, humidity, PLC values).</p>
+    <p class="muted">Modbus TCP sensors that Spot polls (temperature, humidity, PLC values).</p>
     <span class="badge off">{{ counts.modbus }} device{{ '' if counts.modbus == 1 else 's' }}</span>
   </a>
   <a class="card setup-card" href="{{ url_for('web.tempest_list') }}">
     <h3>Tempest weather stations</h3>
-    <p class="muted">WeatherFlow Tempest hubs heard over UDP (temperature, wind, rain, lightning, …).</p>
+    <p class="muted">WeatherFlow Tempest hubs that send data through UDP (temperature, wind, rain, lightning, …).</p>
     <span class="badge off">{{ counts.tempest }} station{{ '' if counts.tempest == 1 else 's' }}</span>
+  </a>
+  <a class="card setup-card" href="{{ url_for('web.amp_list') }}">
+    <h3>d&amp;b amplifiers</h3>
+    <p class="muted">Status, mutes, clips and levels from d&amp;b audiotechnik amplifiers through the network.</p>
+    <span class="badge off">{{ counts.amps }} amplifier{{ '' if counts.amps == 1 else 's' }}</span>
   </a>
   <a class="card setup-card" href="{{ url_for('web.storage') }}">
     <h3>Storage</h3>
-    <p class="muted">Database size, rows per monitor, retention.</p>
+    <p class="muted">Database size, rows for each monitor, and retention.</p>
     <span class="badge off">{{ counts.monitors }} monitor{{ '' if counts.monitors == 1 else 's' }}</span>
   </a>
   <a class="card setup-card" href="{{ url_for('web.api_keys') }}">
@@ -26,12 +31,12 @@
   </a>
   <a class="card setup-card" href="{{ url_for('web.logging_settings') }}">
     <h3>Logging &amp; syslog</h3>
-    <p class="muted">Syslog destination, what gets logged, recent log lines.</p>
+    <p class="muted">Syslog destination, log levels, and recent log lines.</p>
     <span class="badge {{ 'ok' if log_status.connected else 'off' }}">syslog {{ 'connected' if log_status.connected else ('not working' if log_status.enabled else 'off') }}</span>
   </a>
   <a class="card setup-card" href="{{ url_for('web.units_settings') }}">
     <h3>Units</h3>
-    <p class="muted">Which units are sound levels and get Leq, L10 and L90.</p>
+    <p class="muted">The units that are sound levels and get Leq, L10 and L90.</p>
   </a>
   <a class="card setup-card" href="{{ url_for('web.alerts') }}">
     <h3>Alerts</h3>
@@ -43,22 +48,22 @@
 <dl class="meta">
   <dt>Display timezone</dt>
   <dd><code>{{ clock.display_zone }}</code> — {{ clock.display_now }}
-    <div class="muted">Every time shown in Spot (pages, charts, PDFs, CSVs, API) uses this zone, 24-hour.
-      Set with <code>SPOT_TIMEZONE</code>; data is stored in UTC.</div></dd>
+    <div class="muted">All times that Spot shows (pages, graphs, PDFs, CSVs, API) use this zone and the 24-hour format.
+      Set the zone with <code>SPOT_TIMEZONE</code>. Spot stores data in UTC.</div></dd>
   <dt>Server clock</dt>
   <dd>{{ clock.server_now }}
-    {% if clock.differs %}<div class="off">The server's own timezone ({{ clock.server_zone }}) differs from Spot's display zone.
-      That's fine — Spot always displays in <code>{{ clock.display_zone }}</code> — but logs from other tools on this server will use {{ clock.server_zone }}.</div>{% endif %}
+    {% if clock.differs %}<div class="off">The timezone of the server ({{ clock.server_zone }}) is different from the display zone of Spot.
+      This is not a problem, because Spot always shows times in <code>{{ clock.display_zone }}</code>. But logs from other tools on this server will use {{ clock.server_zone }}.</div>{% endif %}
   </dd>
 </dl>
 
 <h2>Notifications</h2>
-<p class="muted">Configured in <code>.env</code> (restart Spot after changing). See the README section <em>Alerts &amp; notifications</em>.</p>
+<p class="muted">Set these values in <code>.env</code>, then restart Spot. Refer to the README section <em>Alerts &amp; notifications</em>.</p>
 <dl class="meta">
   <dt>Alert webhook</dt>
   <dd>{% if cfg.alert_webhook_url %}<code>{{ cfg.alert_webhook_url }}</code>{% else %}<span class="off">off</span> — set <code>SPOT_ALERT_WEBHOOK_URL</code>{% endif %}</dd>
   <dt>Public URL</dt>
-  <dd>{% if cfg.public_url %}<code>{{ cfg.public_url }}</code>{% else %}<span class="muted">not set — links in webhooks and callbacks are built from requests or omitted (<code>SPOT_PUBLIC_URL</code>)</span>{% endif %}</dd>
+  <dd>{% if cfg.public_url %}<code>{{ cfg.public_url }}</code>{% else %}<span class="muted">not set — Spot makes the links in webhooks and callbacks from requests, or does not include links (<code>SPOT_PUBLIC_URL</code>)</span>{% endif %}</dd>
 </dl>
 <div class="row">
   <form method="post" action="{{ url_for('web.setup_test_webhook') }}" class="inline">

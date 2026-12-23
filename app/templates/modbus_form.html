@@ -18,18 +18,18 @@
   <label>TCP port
     <input type="number" name="port" min="1" max="65535"
            value="{{ device.port if device else default_port }}">
-    <small class="muted">Modbus TCP standard port is {{ default_port }}.</small>
+    <small class="muted">The standard port for Modbus TCP is {{ default_port }}.</small>
   </label>
   <label>Slave / unit ID
     <input type="number" name="slave_id" min="0" max="255"
            value="{{ device.slave_id if device else 0 }}">
-    <small class="muted">0 works for most simple devices that don't use unit addressing.</small>
+    <small class="muted">0 is correct for most simple devices that do not use unit IDs.</small>
   </label>
 
   <label>Poll interval (seconds)
     <input type="number" name="poll_interval_seconds" min="{{ min_poll_interval }}"
            value="{{ device.poll_interval_seconds if device else 10 }}">
-    <small class="muted">How often Spot reads the device. Minimum {{ min_poll_interval }}s.</small>
+    <small class="muted">The interval at which Spot reads the device. The minimum is {{ min_poll_interval }}s.</small>
   </label>
   <label>Read timeout (seconds)
     <input type="number" name="timeout_seconds" min="1"
@@ -46,22 +46,22 @@
       {% endfor %}
     </select>
     <small class="muted">
-      Byte/word ordering for multi-register decodes (float32, int32, uint32). If
-      values come back as nonsense, try a different order.
+      The sequence of the bytes and words when Spot decodes values from more than one register
+      (float32, int32, uint32). If the values are not correct, try a different word order.
     </small>
   </label>
 
   <label>Register start
     <input type="number" name="register_start" min="0" max="65535"
            value="{{ device.register_start if device else 0 }}">
-    <small class="muted">First holding register to read (Function Code 3).</small>
+    <small class="muted">The first holding register that Spot reads (Function Code 3).</small>
   </label>
   <label>Register count
     <input type="number" name="register_count" min="1" max="125"
            value="{{ device.register_count if device else 4 }}">
     <small class="muted">
-      How many 16-bit registers to read per cycle. Monigear: <strong>4</strong>
-      (registers 0–3 = temp + humidity floats).
+      The number of 16-bit registers that Spot reads in each cycle. For Monigear, use <strong>4</strong>
+      (registers 0–3 = temperature and humidity floats).
     </small>
   </label>
 
@@ -76,10 +76,10 @@
     Auto-create Temperature (°F) and Humidity (%) monitors for this device
   </label>
   <small class="muted" style="margin-top:-0.6rem;">
-    Adds two Monitors bound to this device: one at the start register (°F) and
-    one at start+2 (%), both as <code>float32</code>. Uncheck if this isn't a
-    standard temp+humidity sensor — you can add monitors manually from the
-    device detail page afterwards.
+    Spot adds two Monitors for this device: one at the start register (°F) and
+    one at start+2 (%). The two monitors use <code>float32</code>. If this is not a
+    standard temperature and humidity sensor, clear this checkbox. After you save, you can
+    add monitors from the page of the device.
   </small>
   {% endif %}
 

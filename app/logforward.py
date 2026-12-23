@@ -5,8 +5,8 @@ queued here and sent by one background thread as an RFC 5424 line:
 
     <PRI>1 2026-11-29T21:03:04.123456Z WDT_QLab qlab - - - GO 24 · intro music (Audio)
 
-HOSTNAME is the monitor's name (spaces → _), APP-NAME the monitor's syslog
-app name. The destination (host:port, UDP/TCP, facility) is set once on
+HOSTNAME is the monitor's name (spaces → _; for an amplifier's event log the
+amplifier's name), APP-NAME the monitor's syslog app name. The destination (host:port, UDP/TCP, facility) is set once on
 Setup → Logging and stored in the settings table.
 
 Ingest never waits on the network: the queue is bounded and a full queue
@@ -24,11 +24,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .db import session_scope
 from .logging_config import FACILITIES, SyslogSender, _FACILITY_MAP
-from .models import Monitor, Setting
+from .models import DbAmp, Monitor, Setting
 
 log = logging.getLogger("spot.logforward")
 
@@ -42,6 +42,8 @@ RETRY_SECONDS = 15
 # Per-monitor forwarding choices are re-read this often (and on save).
 REFRESH_SECONDS = 30
 MAX_LINE_BYTES = 8192
+# App name when a monitor doesn't set one, by listener type ("spot-log" otherwise).
+DEFAULT_APPS = {"qlab": "qlab", "dbamp": "dbamp"}
 _NAME_RX = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -193,8 +195,10 @@ class LogForwarder(threading.Thread):
         if settings.address:
             try:
                 with session_scope() as s:
-                    rows = s.execute(select(Monitor.id, Monitor.name, Monitor.syslog_app_name,
-                                            Monitor.listener_type).where(
+                    rows = s.execute(select(
+                        Monitor.id, func.coalesce(DbAmp.name, Monitor.name),
+                        Monitor.syslog_app_name, Monitor.listener_type,
+                    ).outerjoin(DbAmp, Monitor.dbamp_id == DbAmp.id).where(
                         Monitor.kind == "log", Monitor.syslog_forward.is_(True),
                         Monitor.enabled.is_(True))).all()
             except Exception:
@@ -202,7 +206,7 @@ class LogForwarder(threading.Thread):
                 return
             for mid, name, app, ltype in rows:
                 targets[mid] = (syslog_name(name, "spot"),
-                                syslog_name(app, "qlab" if ltype == "qlab" else "spot-log"))
+                                syslog_name(app, DEFAULT_APPS.get(ltype, "spot-log")))
         with self._lock:
             self._targets = targets
             self.settings = settings

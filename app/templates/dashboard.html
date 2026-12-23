@@ -187,7 +187,7 @@
         const l = await lr.json();
         document.getElementById('cur').textContent = fmt(l.value);
         document.getElementById('cur-at').textContent = l.ts
-          ? `${Spot.fmtDateTime(l.ts)} (${Spot.timeAgo(l.ts)})` : 'no data yet';
+          ? `${Spot.fmtDateTime(l.ts)} (${Spot.timeAgo(l.ts)})` : 'no data';
       }
     }
     const at = ts => ts ? Spot.fmtDateTime(ts) : '';
@@ -215,7 +215,7 @@
     const run = () => tick().catch(e => { if (e.name !== 'AbortError') throw e; });
     if (!showBusy) return run();
     showBusy = false;
-    return Spot.busy(chartWrap, run, { label: `Loading ${Spot.rangeWords(windowSec * 1000)} of readings…` });
+    return Spot.busy(chartWrap, run, { label: `Wait. Spot loads ${Spot.rangeWords(windowSec * 1000)} of readings…` });
   }
   const poll = Spot.poller(load, refreshMs());
 

@@ -9,10 +9,10 @@
     <div class="chips group-by" role="group" aria-label="Group tiles by">
       <a class="button {{ 'active' if group_by == 'location' }}" href="{{ url_for('web.index', group='location') }}">Location</a>
       <a class="button {{ 'active' if group_by == 'category' }}" href="{{ url_for('web.index', group='category') }}"
-         {% if not has_categories %}title="No monitor has a category yet — set one under Edit"{% endif %}>Category</a>
+         {% if not has_categories %}title="No monitor has a category. To set a category, select Edit for a monitor"{% endif %}>Category</a>
     </div>
     <a class="button" href="{{ url_for('web.wall') }}" title="Full-screen display for a control-room or backstage screen">Wall display</a>
-    <span id="live-status" class="live-pill" title="Values refresh every 5 seconds while this tab is visible">
+    <span id="live-status" class="live-pill" title="The values update at intervals of 5 seconds while you can see this tab">
       <span class="dot"></span> live
     </span>
   </div>
@@ -23,18 +23,21 @@
   <div class="empty">
     <img src="{{ url_for('static', filename='logo.svg') }}" alt="" class="empty-logo">
     <h2>No monitors yet</h2>
-    <p class="muted">A monitor is one stream of readings — a sound level meter, a temperature probe,
-      anything that can send numbers over HTTP, TCP, UDP, or Modbus, or a Tempest weather station.</p>
+    <p class="muted">A monitor is one stream of readings. The source can be a sound level meter, a temperature sensor,
+      or a Tempest weather station. It can also be other equipment that can send numbers through HTTP, TCP, UDP, or Modbus.</p>
     <p>
       <a class="button primary" href="{{ url_for('web.monitor_new') }}">Add your first monitor</a>
       <a class="button" href="{{ url_for('web.modbus_new') }}">Add a Modbus sensor</a>
       <a class="button" href="{{ url_for('web.tempest_new') }}">Add a Tempest weather station</a>
+      <a class="button" href="{{ url_for('web.amp_import') }}">Add d&amp;b amplifiers</a>
     </p>
+    {% if amp_monitors_hidden %}<p class="muted">Amplifiers and their graphs are on the
+      <a href="{{ url_for('web.amp_list') }}">Amps</a> page.</p>{% endif %}
   </div>
 {% else %}
 
 {% for name, group in groups %}
-{% if groups|length > 1 or name %}<h2 class="tile-group" data-group>{{ name or ('Uncategorised' if group_by == 'category' else 'Other') }}</h2>{% endif %}
+{% if groups|length > 1 or name %}<h2 class="tile-group" data-group>{{ name or ('Uncategorized' if group_by == 'category' else 'Other') }}</h2>{% endif %}
 <section class="tiles">
   {% for m in group %}
   <a class="tile {{ '' if m.enabled else 'is-disabled' }}{{ ' is-log' if m.is_log }}" id="tile-{{ m.id }}"
@@ -63,6 +66,10 @@
 </section>
 {% endfor %}
 
+{% if amp_monitors_hidden %}
+<p class="muted">Amplifiers and their {{ amp_monitors_hidden }} graphs and logs are on the
+  <a href="{{ url_for('web.amp_list') }}">Amps</a> page.</p>
+{% endif %}
 <details class="manage" id="manage" open>
   <summary><h2>Manage</h2></summary>
   <table class="grid" id="manage-table">
@@ -81,15 +88,15 @@
         <td>
           {{ m.listener_type|upper }}{% if m.port %} <span class="muted">:{{ m.port }}</span>{% endif %}
           {% if m.listener_type == 'modbus' and m.modbus_device_name %}
-            <div class="muted">via {{ m.modbus_device_name }}</div>
+            <div class="muted">through {{ m.modbus_device_name }}</div>
           {% elif m.listener_type == 'tempest' and m.tempest_station_name %}
-            <div class="muted">{{ m.tempest_field }} via {{ m.tempest_station_name }}</div>
+            <div class="muted">{{ m.tempest_field }} from {{ m.tempest_station_name }}</div>
           {% endif %}
         </td>
         <td>{% if m.retention_days %}{{ m.retention_days }}d{% else %}<span class="muted">default</span>{% endif %}</td>
         <td>
           {% if not m.enabled %}<span class="badge off">disabled</span>
-          {% elif m.listener_type in ('tcp', 'udp') and not m.listener_alive %}<span class="badge bad" title="The listener thread isn't running — check syslog for a bind error">listener down</span>
+          {% elif m.listener_type in ('tcp', 'udp') and not m.listener_alive %}<span class="badge bad" title="The listener thread is stopped. Look for a bind error in syslog">listener down</span>
           {% else %}<span class="badge ok">enabled</span>
           {% endif %}
         </td>
@@ -144,12 +151,12 @@
     t.v.textContent = txt;
     const tr = trend(d.spark, t.decimals);
     t.trend.textContent = tr ? (tr.delta ? `${tr.arrow} ${Number(Math.abs(tr.delta).toPrecision(2))}` : tr.arrow) : '';
-    t.trend.title = tr ? 'Last 5 min vs the 15 min before' : '';
+    t.trend.title = tr ? 'The last 5 min compared with the 15 min before' : '';
     const age = d.ts ? now - new Date(d.ts).valueOf() : Infinity;
     let state = 'none';
     if (d.ts) state = age <= t.staleAfter ? 'fresh' : (age <= t.staleAfter * 12 ? 'stale' : 'old');
     t.el.dataset.state = t.disabled ? 'disabled' : state;
-    t.ago.textContent = t.disabled ? 'disabled' : (d.ts ? `updated ${Spot.timeAgo(d.ts, now)}` : 'no data yet');
+    t.ago.textContent = t.disabled ? 'disabled' : (d.ts ? `updated ${Spot.timeAgo(d.ts, now)}` : 'no data');
     if (d.spark && d.spark.length) {
       let lo = Infinity, hi = -Infinity;
       for (const p of d.spark) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
@@ -178,7 +185,7 @@
     let state = 'none';
     if (d.ts) state = age <= t.staleAfter ? 'fresh' : (age <= t.staleAfter * 12 ? 'stale' : 'old');
     t.el.dataset.state = t.disabled ? 'disabled' : state;
-    t.ago.textContent = t.disabled ? 'disabled' : (d.ts ? `last line ${Spot.timeAgo(d.ts, now)}` : 'no lines yet');
+    t.ago.textContent = t.disabled ? 'disabled' : (d.ts ? `last line ${Spot.timeAgo(d.ts, now)}` : 'no lines');
     t.range.textContent = `${Spot.fmtInt(d.count || 0)} in 1h`;
     const alerts = d.alerts || [];
     t.el.classList.toggle('is-alerting', alerts.some(a => !a.acknowledged));

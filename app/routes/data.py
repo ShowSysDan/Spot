@@ -250,7 +250,8 @@ def _log_where(mid: int, start: datetime, end: datetime, q: str, type_key: str):
 
 @bp.route("/latest")
 def latest_all():
-    """Latest value + a small sparkline for every monitor (or ?ids=1,2,3).
+    """Latest value + a small sparkline for every monitor on the home page
+    (or ?ids=1,2,3).
 
     One query for the latest readings (LATERAL join riding the
     (monitor_id, ts) index) and one for the sparklines, regardless of how
@@ -274,6 +275,9 @@ def latest_all():
     # Log monitors have no values: looking for one would walk their whole history.
     q = (select(Monitor.id, last.c.ts, last.c.value, last.c.label).outerjoin(last, true())
          .where(Monitor.kind != "log"))
+    if ids is None:
+        # Amplifier monitors aren't on the home page (they have the Amps pages).
+        q = q.where(Monitor.dbamp_id.is_(None))
     b = bucket_expr(bucket).label("b")
     spark_q = (
         select(Reading.monitor_id, b, func.avg(Reading.value))
@@ -293,6 +297,8 @@ def latest_all():
         spark_rows = (s.execute(spark_q.where(Reading.monitor_id.in_(numeric_ids))).all()
                       if numeric_ids else [])
         log_q = select(Monitor.id).where(Monitor.kind == "log")
+        if ids is None:
+            log_q = log_q.where(Monitor.dbamp_id.is_(None))
         if ids is not None:
             log_q = log_q.where(Monitor.id.in_(ids))
         log_ids = [r[0] for r in s.execute(log_q).all()]

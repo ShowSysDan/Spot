@@ -3,14 +3,14 @@
 {% block content %}
 <h1>{{ "Edit" if action else "New" }} Alert Action</h1>
 <p class="muted">
-  Sends a request when an alert is <strong>raised</strong> (its condition becomes true) and,
-  optionally, another when it <strong>clears</strong> (false again) — e.g. to turn a warning
-  light on and off or fire a show-control cue.
+  Spot sends a request when an alert is <strong>raised</strong> (its condition occurs).
+  Spot can also send one more request when the alert <strong>clears</strong> (its condition stops).
+  For example, you can set a warning light to on and off, or start a show-control cue.
 </p>
 <form method="post" class="form">
   <label>Name
     <input type="text" name="name" required maxlength="120" value="{{ action.name if action else '' }}"
-           placeholder="e.g. Booth warning light">
+           placeholder="for example, Booth warning light">
   </label>
 
   <div class="form-row">
@@ -47,10 +47,10 @@
         <input type="text" name="host" value="{{ action.host if action and action.host else '' }}" placeholder="10.0.0.50">
       </label>
       <label>Port
-        <input type="number" name="port" min="1" max="65535" value="{{ action.port if action and action.port else '' }}" placeholder="e.g. 53000">
+        <input type="number" name="port" min="1" max="65535" value="{{ action.port if action and action.port else '' }}" placeholder="for example, 53000">
       </label>
     </div>
-    <small class="muted">UDP is fire-and-forget (broadcast addresses work); TCP connects, sends the message and closes.</small>
+    <small class="muted">UDP sends the message, but does not make sure that the host receives it. With UDP, you can use broadcast addresses. TCP connects, sends the message and closes the connection.</small>
   </fieldset>
 
   <fieldset class="group" id="http_fields">
@@ -66,26 +66,26 @@
       <input type="text" name="raise_url" value="{{ action.raise_url if action and action.raise_url else '' }}"
              placeholder="http://10.0.0.50/api/light?state=on&amp;monitor={monitor}">
     </label>
-    <label>URL when cleared <span class="muted">(blank = send nothing)</span>
+    <label>URL when cleared <span class="muted">(empty = send no request)</span>
       <input type="text" name="clear_url" value="{{ action.clear_url if action and action.clear_url else '' }}"
              placeholder="http://10.0.0.50/api/light?state=off">
     </label>
-    <small class="muted">Any 2xx response counts as delivered; the status code is shown on the Alerts page.
-      Redirects are not followed. The message below is sent as the request body (not for GET);
-      a body starting with <code>{</code> or <code>[</code> goes as JSON, anything else as plain text.</small>
+    <small class="muted">If the response is 2xx, Spot records the request as delivered. The Alerts page shows the status code.
+      Spot does not follow redirects. Spot sends the message below as the request body (not for GET).
+      If the body starts with <code>{</code> or <code>[</code>, Spot sends it as JSON. If not, Spot sends it as plain text.</small>
   </fieldset>
 
   <label>Message when raised
     <textarea name="raise_payload" rows="3" placeholder='{"light": "on", "monitor": "{monitor}", "value": {value}}'>{{ action.raise_payload if action and action.raise_payload else '' }}</textarea>
   </label>
-  <label>Message when cleared <span class="muted" id="clear_hint">(blank = send nothing)</span>
+  <label>Message when cleared <span class="muted" id="clear_hint">(empty = send no message)</span>
     <textarea name="clear_payload" rows="3" placeholder='{"light": "off", "monitor": "{monitor}"}'>{{ action.clear_payload if action and action.clear_payload else '' }}</textarea>
   </label>
   <small class="muted">
     Placeholders: {% for p in placeholders %}<code>{{ '{' ~ p ~ '}' }}</code>{{ ', ' if not loop.last }}{% endfor %}.
     <code>{state}</code> is <code>raised</code>/<code>cleared</code>, <code>{on}</code> is <code>1</code>/<code>0</code>.
-    TCP/UDP messages also understand <code>\r</code>, <code>\n</code>, <code>\t</code>, <code>\0</code> and
-    <code>\xHH</code> — e.g. end with <code>\r</code> for devices that want a carriage return.
+    In TCP and UDP messages, you can also use <code>\r</code>, <code>\n</code>, <code>\t</code>, <code>\0</code> and
+    <code>\xHH</code>. For example, put <code>\r</code> at the end for devices that must have a carriage return.
   </small>
 
   <fieldset class="group">
@@ -98,8 +98,8 @@
         <input type="number" name="retry_delay_seconds" min="1" max="3600" value="{{ action.retry_delay_seconds if action else 10 }}">
       </label>
     </div>
-    <small class="muted">A failure is an HTTP status outside 2xx, a refused or timed-out connection, or a host that
-      doesn't resolve. If the alert changes state while a retry is waiting, the old request is dropped.</small>
+    <small class="muted">If the HTTP status is not 2xx, Spot tries again. Spot also tries again if the connection is refused or times out, or if the host name does not resolve.
+      If the alert is raised or clears before the next try, Spot does not send the initial request again.</small>
   </fieldset>
 
   <label class="checkbox">

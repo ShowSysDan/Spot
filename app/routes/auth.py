@@ -3,12 +3,12 @@
 Who may reach what is decided here, by endpoint, so the policy is one list:
 
   public      machine endpoints with their own auth (ingest tokens, /api/v1
-              API keys), static files, and the signage pages that players
+              API keys), health checks, static files, and the signage pages that players
               show without anyone signing in (wall display, monitor live
               dashboards) plus the read-only data those pages poll
   admin       Setup (logging, units, storage, API keys, webhook test),
               creating / editing / deleting monitors, Modbus devices, Tempest
-              stations and alert actions, purging or clearing a monitor's data
+              stations, amplifiers and alert actions, purging or clearing a monitor's data
   operate     every other POST (toggle, acknowledge, shows, poll now...):
               signed in and not read-only
   view        every other page: signed in
@@ -26,7 +26,7 @@ from .. import auth
 bp = Blueprint("auth", __name__)
 security_log = logging.getLogger("spot.security")
 
-PUBLIC_BLUEPRINTS = {"api", "v1"}
+PUBLIC_BLUEPRINTS = {"api", "v1", "health"}
 PUBLIC_ENDPOINTS = {
     "static", "auth.login", "auth.logout",
     # Signage: wall / dashboard players can't sign in. They only display data.
@@ -43,6 +43,7 @@ ADMIN_ENDPOINTS = {
     "web.monitor_purge", "web.monitor_clear_data",
     "web.modbus_new", "web.modbus_edit", "web.modbus_delete",
     "web.tempest_new", "web.tempest_edit", "web.tempest_delete",
+    "web.amp_new", "web.amp_edit", "web.amp_import", "web.amp_delete",
     "web.alert_action_new", "web.alert_action_edit", "web.alert_action_delete",
 }
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
@@ -106,7 +107,7 @@ def check_access():
     if request.method not in _SAFE_METHODS and not user["can_operate"]:
         _refused(user, "read-only account")
         return _message(403, "Read-only account",
-                        "Your account is read-only: you can look at everything but not change anything.")
+                        "Your account is read-only. You can see all data, but you cannot make changes.")
     return None
 
 
@@ -134,7 +135,7 @@ def login():
         ip = request.remote_addr or "-"
         if _cross_site():
             security_log.warning("refused cross-site login POST ip=%s", ip)
-            return _message(403, "Refused", "Cross-site form submissions are not allowed.")
+            return _message(403, "Refused", "Spot does not accept forms from a different site.")
         username = (request.form.get("username") or "").strip()[:150]
         password = request.form.get("password") or ""
         ok, error, status = auth.attempt_login(username, password, ip)
@@ -155,6 +156,6 @@ def login():
 def logout():
     if _cross_site():   # another site can't sign people out of every family app
         security_log.warning("refused cross-site logout ip=%s", request.remote_addr)
-        return _message(403, "Refused", "Cross-site form submissions are not allowed.")
+        return _message(403, "Refused", "Spot does not accept forms from a different site.")
     auth.logout(request.remote_addr or "-")
     return redirect(url_for("auth.login"))

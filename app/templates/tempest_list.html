@@ -3,14 +3,14 @@
 {% block content %}
 <h1>Tempest Weather Stations</h1>
 <p class="muted">
-  WeatherFlow Tempest hubs broadcast their readings over UDP (port {{ default_port }} by
-  default). Each station here is one UDP port Spot listens on; bind
-  <a href="{{ url_for('web.index') }}">Monitors</a> to it to record the sensor values
-  you care about (temperature, wind, rain, lightning, …), each in the unit you choose.
+  WeatherFlow Tempest hubs broadcast their readings through UDP (the default port is {{ default_port }}).
+  Each station here is one UDP port on which Spot listens. To record the sensor values that you want
+  (temperature, wind, rain, lightning, …), connect
+  <a href="{{ url_for('web.index') }}">Monitors</a> to the station. Select the unit for each value.
 </p>
 
 {% if not stations %}
-  <p>No Tempest stations yet. <a href="{{ url_for('web.tempest_new') }}">Add one</a>.</p>
+  <p>There are no Tempest stations. <a href="{{ url_for('web.tempest_new') }}">Add one</a>.</p>
 {% else %}
 <table class="grid">
   <thead>
@@ -25,7 +25,7 @@
       <td><a href="{{ url_for('web.tempest_detail', sid=st.id) }}">{{ st.name }}</a>
           {% if st.description %}<div class="muted">{{ st.description }}</div>{% endif %}</td>
       <td><code>{{ st.port }}</code></td>
-      <td>{% if st.serials %}<code>{{ st.serials }}</code>{% else %}<span class="muted">any device</span>{% endif %}</td>
+      <td>{% if st.serials %}<code>{{ st.serials }}</code>{% else %}<span class="muted">all devices</span>{% endif %}</td>
       <td>{{ st.monitor_count }}</td>
       <td>{% if st.enabled %}<span class="ok">on</span>{% else %}<span class="off">off</span>{% endif %}</td>
       <td>
@@ -35,7 +35,7 @@
         {% endif %}
       </td>
       <td>{{ st.packets }}</td>
-      <td>{% if st.last_packet %}{{ st.last_packet }}{% else %}<span class="muted">none yet</span>{% endif %}</td>
+      <td>{% if st.last_packet %}{{ st.last_packet }}{% else %}<span class="muted">none</span>{% endif %}</td>
       <td class="actions">
         <a href="{{ url_for('web.tempest_detail', sid=st.id) }}">Detail</a>
         <a href="{{ url_for('web.tempest_edit', sid=st.id) }}">Edit</a>

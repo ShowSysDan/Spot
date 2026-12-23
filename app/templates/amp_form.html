@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{{ "New" if is_new else "Edit" }} amplifier — Spot{% endblock %}
+{% block content %}
+<h1>{{ "New" if is_new else "Edit" }} amplifier</h1>
+{% macro cur(name, default) %}{{ amp[name] if amp and amp[name] is not none else default }}{% endmacro %}
+{% macro on(name, default) %}{% if (amp[name] if amp else default) %}1{% endif %}{% endmacro %}
+{% set chosen_metrics = amp.metrics if amp else default_metrics %}
+<form method="post" class="form">
+  <label>IP address
+    <input type="text" name="host" required maxlength="253" value="{{ amp.host if amp else '' }}" placeholder="e.g. 10.20.30.41">
+  </label>
+  <label>Name (optional)
+    <input type="text" name="name" maxlength="80" value="{{ amp.name if amp and not amp.auto_name else '' }}"
+           placeholder="empty = the name on the amp">
+    <small class="muted">If you keep this field empty, Spot uses the device name from the amp. Spot gets this name when the amp answers for the first time.</small>
+  </label>
+  <label>Description (optional)
+    <textarea name="description" rows="2">{{ amp.description if amp and amp.description else '' }}</textarea>
+  </label>
+  {% include "_amp_options.html" %}
+  <fieldset class="group">
+    <legend>Advanced</legend>
+    <label>Uptime Kuma push URL (optional)
+      <input type="text" name="kuma_push_url" maxlength="1000" value="{{ amp.kuma_push_url if amp and amp.kuma_push_url else '' }}"
+             placeholder="https://kuma.example/api/push/…">
+      <small class="muted">Use this URL for a Kuma monitor of type <em>Push</em>. Spot sends a request to it at intervals of 30 seconds
+        and at each status change. In Kuma, set the heartbeat interval to 60 seconds or more.
+        If Kuma uses the health address of Spot as an alternative, this URL is not necessary.</small>
+    </label>
+    <label>Control port (optional)
+      <input type="number" name="port" min="1" max="65535" value="{{ amp.port if amp and amp.port else '' }}" placeholder="empty = automatic">
+      <small class="muted">d&amp;b amps use 30013 (D80, D20, 30D, 10D) or 50014 (all others). Spot finds the correct port.</small>
+    </label>
+  </fieldset>
+  <div class="row">
+    <button type="submit" class="primary">Save</button>
+    <a href="{{ url_for('web.amp_detail', aid=amp.id) if amp else url_for('web.amp_list') }}" class="button">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -75,7 +75,7 @@
   function runQuery() {
     const span = new Date(Spot.toIso(form.end.value)) - new Date(Spot.toIso(form.start.value));
     return Spot.busy(document.querySelector('.chart-wrap'), loadQuery, {
-      label: `Crunching ${Spot.rangeWords(span)} of readings…`,
+      label: `Wait. Spot loads ${Spot.rangeWords(span)} of readings…`,
       buttons: [...form.querySelectorAll('button')],
     });
   }
@@ -106,7 +106,7 @@
     chart.options.plugins.spotEvents.events = series.events.map(e => ({ x: new Date(e.ts).valueOf(), label: e.label }));
     chart.update();
     document.getElementById('bucket-note').textContent = bucketed
-      ? `Long range: the chart shows ${Spot.fmtDuration(series.bucket_seconds)} averages with the min/max band shaded. Stats and exports use every reading.`
+      ? `Long range: the graph shows ${Spot.fmtDuration(series.bucket_seconds)} averages. The shaded band shows the minimum to the maximum. Statistics and exports use all readings.`
       : '';
     renderSummary(summary, series.events);
   }

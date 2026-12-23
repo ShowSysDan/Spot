@@ -190,7 +190,7 @@ FIELDS: tuple[Field, ...] = tuple(
               event_label="Lightning strike"),
         Field("evt_precip.start", "evt_precip", "Rain started", "", derive="marker",
               event_label="Rain started",
-              note="An event marker with no number; shows as a line on the chart."),
+              note="An event marker with no number. It shows as a line on the graph."),
     ]
     + _obs_air_fields()
     + _obs_sky_fields()
@@ -202,7 +202,7 @@ FIELDS: tuple[Field, ...] = tuple(
               attr="hub_rssi"),
         Field("device_status.uptime", "device_status", "Sensor uptime", "s", attr="uptime"),
         Field("device_status.sensor_status", "device_status", "Sensor status flags", "",
-              attr="sensor_status", note="0 = all sensors OK; see the Tempest UDP reference."),
+              attr="sensor_status", note="0 = all sensors OK. Refer to the Tempest UDP reference."),
         Field("hub_status.rssi", "hub_status", "Hub Wi-Fi signal (RSSI)", "dBm", attr="rssi"),
         Field("hub_status.uptime", "hub_status", "Hub uptime", "s", attr="uptime"),
     ]

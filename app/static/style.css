@@ -470,3 +470,29 @@ table.osc td:last-child { white-space: normal; word-break: break-all; }
 .osc-in, tr.osc-in td:nth-child(2), tr.osc-in td:nth-child(4) { color: #4ade80; }
 .osc-drop, tr.osc-drop td { color: #f87171; }
 .osc-hide-noise tr.osc-noise { display: none; }
+
+/* ---- d&b amplifiers ---- */
+.amp-status { display: inline-block; min-width: 6.2rem; text-align: center; font-size: 0.75rem; font-weight: 700;
+              text-transform: uppercase; letter-spacing: 0.4px; padding: 0.1rem 0.5rem; border-radius: 999px;
+              border: 1px solid currentColor; color: var(--off); white-space: nowrap; }
+.amp-status.is-ok { color: var(--ok); }
+.amp-status.is-warning { color: var(--warn); }
+.amp-status.is-compromised { color: #111; background: var(--warn); border-color: var(--warn); }
+.amp-status.is-fault, .amp-status.is-offline { color: #fff; background: var(--danger); border-color: var(--danger); }
+.amp-chips { white-space: nowrap; }
+.amp-chip { display: inline-block; width: 1.6rem; text-align: center; margin-right: 0.2rem; border-radius: 4px; font-size: 0.8rem;
+            font-weight: 700; line-height: 1.5rem; color: var(--muted); background: var(--card-2); border: 1px solid var(--border); }
+.amp-chip.signal { color: var(--ok); border-color: var(--ok); }
+.amp-chip.limit { color: #111; background: var(--warn); border-color: var(--warn); }
+.amp-chip.clip, .amp-chip.bad { color: #fff; background: var(--danger); border-color: var(--danger); }
+.amp-chip.muted-ch { text-decoration: line-through; opacity: 0.6; }
+.amp-flag { font-weight: 600; }
+.amp-flag.good { color: var(--ok); }
+.amp-flag.warn { color: var(--warn); }
+.amp-flag.bad { color: var(--danger); }
+.table-scroll { overflow-x: auto; }
+/* Same column widths in every venue's table. */
+.amp-table { table-layout: fixed; min-width: 860px; }
+.amp-table th:nth-child(1) { width: 25%; }
+.amp-table th:nth-child(2) { width: 32%; }
+.amp-table td { overflow-wrap: anywhere; }

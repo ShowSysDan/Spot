@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Amplifiers — Spot{% endblock %}
+{% block content %}
+{% set is_admin = not spot_auth or (spot_user and spot_user.is_admin) %}
+<div class="page-head">
+  <h1>Amplifiers</h1>
+  <div class="page-tools">
+    {% if amps %}<input type="search" id="filter" placeholder="Name, IP, model, venue…" aria-label="Filter amplifiers">{% endif %}
+    {% if is_admin %}
+    <a class="button" href="{{ url_for('web.amp_import') }}">Bulk import</a>
+    <a class="button" href="{{ url_for('web.amp_new') }}">New amplifier</a>
+    {% endif %}
+    {% if amps %}<span id="live-status" class="live-pill" title="Updates at intervals of 5 seconds while you can see this tab"><span class="dot"></span> live</span>{% endif %}
+  </div>
+</div>
+
+{% if not amps %}
+  <div class="empty">
+    <h2>No amplifiers yet</h2>
+    <p class="muted">Add d&amp;b audiotechnik amplifiers with their IP addresses. Spot keeps one read-only connection to each amplifier.
+      It logs the status, mutes and clips, and makes graphs for each channel.</p>
+    {% if is_admin %}<p>
+      <a class="button primary" href="{{ url_for('web.amp_import') }}">Import a list of addresses</a>
+      <a class="button" href="{{ url_for('web.amp_new') }}">Add one amplifier</a>
+    </p>{% endif %}
+  </div>
+{% else %}
+{% for venue, group in groups %}
+<section data-venue>
+  <h2 class="tile-group">{{ venue or 'No venue' }} <span class="muted">· {{ group|length }}</span></h2>
+  <div class="table-scroll">
+  <table class="grid amp-table">
+    <thead><tr><th>Amplifier</th><th>Status</th><th>Channels</th><th>Model</th><th>Address</th></tr></thead>
+    <tbody>
+    {% for a in group %}
+      <tr data-amp="{{ a.id }}" data-filter="{{ (a.name ~ ' ' ~ a.host ~ ' ' ~ (a.model or '') ~ ' ' ~ (a.device_name or '') ~ ' ' ~ (a.location or ''))|lower }}">
+        <td><a href="{{ url_for('web.amp_detail', aid=a.id) }}">{{ a.name }}</a>
+          {% if a.device_name and a.device_name != a.name %}<div class="muted">name on the amp: “{{ a.device_name }}”</div>{% endif %}</td>
+        <td><span data-status></span><div class="muted" data-detail></div></td>
+        <td class="amp-chips" data-chips></td>
+        <td>{{ a.model or '—' }}</td>
+        <td><code>{{ a.host }}</code></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endfor %}
+<p class="muted">Channel boxes: green = input signal, yellow = limiting, red = clip or error, a line through the letter = muted.
+  For Uptime Kuma, use the address <code>{{ request.host_url }}health/amps</code>. To get the status of one venue only, add <code>?location=Venue</code>.</p>
+
+<script src="{{ url_for('static', filename='amps.js', v=spot_version) }}"></script>
+<script>
+(function () {
+  const rows = new Map([...document.querySelectorAll('[data-amp]')].map(r => [Number(r.dataset.amp), r]));
+  function paint(amps) {
+    for (const a of amps) {
+      const r = rows.get(a.id);
+      if (!r) continue;
+      r.querySelector('[data-status]').innerHTML = SpotAmps.status(a);
+      r.querySelector('[data-detail]').innerHTML = SpotAmps.detail(a);
+      r.querySelector('[data-chips]').innerHTML = SpotAmps.chips(a);
+    }
+  }
+  async function tick() {
+    const pill = document.getElementById('live-status');
+    const res = await fetch({{ url_for('web.amp_list_live')|tojson }}, { cache: 'no-store' });
+    pill.classList.toggle('down', !res.ok);
+    if (res.ok) paint((await res.json()).amps);
+  }
+  Spot.poller(tick, 5000);
+
+  const filter = document.getElementById('filter');
+  filter.addEventListener('input', () => {
+    const q = filter.value.trim().toLowerCase();
+    rows.forEach(r => { r.hidden = q !== '' && !r.dataset.filter.includes(q); });
+    document.querySelectorAll('[data-venue]').forEach(s => {
+      s.hidden = ![...s.querySelectorAll('[data-amp]')].some(r => !r.hidden);
+    });
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

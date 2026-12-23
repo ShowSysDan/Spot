@@ -23,26 +23,26 @@
   <label>Location (optional)
     <input list="locations" type="text" name="location" maxlength="120"
            value="{{ monitor.location if monitor and monitor.location else '' }}"
-           placeholder="e.g. Walt Disney Theater, Stage Left rack">
+           placeholder="for example, Walt Disney Theater, Stage Left rack">
     <datalist id="locations">
       {% for loc in locations %}<option value="{{ loc }}">{% endfor %}
     </datalist>
-    <small class="muted">Groups tiles on the Monitors page and the wall display.</small>
+    <small class="muted">The Monitors page and the wall display put tiles with the same location in one group.</small>
   </label>
   <label>Category (optional)
     <input list="categories" type="text" name="category" maxlength="60"
            value="{{ monitor.category if monitor and monitor.category else '' }}"
-           placeholder="e.g. Audio, Weather, Room Temps">
+           placeholder="for example, Audio, Weather, Room Temps">
     <datalist id="categories">
       {% for c in categories %}<option value="{{ c }}">{% endfor %}
     </datalist>
-    <small class="muted">What kind of sensor this is. The Monitors page can group tiles by category instead of location,
-      and the wall display can show one category.</small>
+    <small class="muted">The type of sensor. The Monitors page can use the category, not the location, to make groups of tiles.
+      The wall display can show one category.</small>
   </label>
   <div class="field">
-    <span>Colour</span>
+    <span>Color</span>
     {% set cur = monitor.color if monitor and monitor.color else '' %}
-    <div class="swatches" role="radiogroup" aria-label="Colour">
+    <div class="swatches" role="radiogroup" aria-label="Color">
       <label class="swatch-pick" title="Automatic">
         <input type="radio" name="color" value="" {% if not cur %}checked{% endif %}>
         <span class="auto">auto</span>
@@ -54,12 +54,12 @@
       </label>
       {% endfor %}
       {% set custom = cur and cur|lower not in palette %}
-      <label class="swatch-pick" title="Custom colour">
+      <label class="swatch-pick" title="Custom color">
         <input type="radio" name="color" value="{{ cur if custom else '#ffffff' }}" id="color-custom-radio" {% if custom %}checked{% endif %}>
-        <input type="color" id="color-custom" value="{{ cur if custom else '#ffffff' }}" aria-label="Custom colour">
+        <input type="color" id="color-custom" value="{{ cur if custom else '#ffffff' }}" aria-label="Custom color">
       </label>
     </div>
-    <small class="muted">Used for this monitor's tile, chart line and PDF reports.</small>
+    <small class="muted">Spot uses this color for the tile, the graph line and the PDF reports of this monitor.</small>
   </div>
   <label>Listener type
     <select name="listener_type" id="listener_type">
@@ -68,11 +68,12 @@
       {% endfor %}
     </select>
     <small class="muted">
-      HTTP uses the shared web port. TCP/UDP get a dedicated port automatically
-      assigned from the 6101–6199 range on save. Modbus polls a Modbus TCP
-      device — see the Modbus tab to add devices. Tempest records one value
-      from a WeatherFlow Tempest weather station's UDP broadcasts — see
-      Setup → Tempest stations.
+      HTTP uses the shared web port. When you save a TCP or UDP monitor, Spot
+      automatically gives it a dedicated port from the 6101–6199 range. Modbus
+      polls a Modbus TCP device that you add on the Modbus page. Tempest
+      records one value from the UDP broadcasts of a WeatherFlow Tempest weather
+      station. Refer to Setup → Tempest stations. To make monitors for d&amp;b
+      amplifiers, go to the Amps page.
     </small>
   </label>
   <label id="kind_field">Records
@@ -80,14 +81,14 @@
       <option value="numeric" {% if not (monitor and monitor.kind == 'log') %}selected{% endif %}>Numbers — readings to chart</option>
       <option value="log" {% if monitor and monitor.kind == 'log' %}selected{% endif %}>Log — text lines, shown as a searchable log</option>
     </select>
-    <small class="muted">A log monitor stores every message as a line of text (never charted) and can forward
-      each line to a syslog server such as FetchLog. QLab monitors are always logs.
-      A monitor that already has data can't switch.</small>
+    <small class="muted">A log monitor stores each message as a line of text and does not show it on a graph. It can also
+      send each line to a syslog server, for example FetchLog. QLab monitors are always logs.
+      If a monitor has data, you cannot change this setting.</small>
   </label>
   {% if monitor and monitor.port %}
   <label>Port
     <input type="text" value="{{ monitor.port }}" readonly class="readonly-input">
-    <small class="muted">Auto-assigned. To change, switch listener type to HTTP and back, or delete and re-create.</small>
+    <small class="muted">Spot gives this port automatically. To change it, set the listener type to HTTP, and then set it back. As an alternative, delete the monitor and make it again.</small>
   </label>
   {% endif %}
 
@@ -105,9 +106,9 @@
       </select>
       <small class="muted">
         {% if not modbus_devices %}
-          No Modbus devices yet. <a href="{{ url_for('web.modbus_new') }}">Add one first</a>.
+          There are no Modbus devices. <a href="{{ url_for('web.modbus_new') }}">Add one first</a>.
         {% else %}
-          Manage devices on the <a href="{{ url_for('web.modbus_list') }}">Modbus</a> page.
+          To add or change devices, go to the <a href="{{ url_for('web.modbus_list') }}">Modbus</a> page.
         {% endif %}
       </small>
     </label>
@@ -115,8 +116,8 @@
       <input type="number" name="modbus_register_address" min="0" max="65535"
              value="{{ monitor.modbus_register_address if monitor and monitor.modbus_register_address is not none else '' }}">
       <small class="muted">
-        Absolute holding-register address. Must fall within the device's read
-        window. Monigear: temperature = 0, humidity = 2.
+        The absolute holding-register address. It must be in the read window of the
+        device. For Monigear: temperature = 0, humidity = 2.
       </small>
     </label>
     <label>Data type
@@ -129,9 +130,9 @@
         {% endfor %}
       </select>
       <small class="muted">
-        <code>float32</code>/<code>uint32</code>/<code>int32</code> consume two
-        registers (subject to word order); <code>uint16</code>/<code>int16</code>
-        consume one.
+        <code>float32</code>/<code>uint32</code>/<code>int32</code> use two
+        registers, and the word order applies to them. <code>uint16</code>/<code>int16</code>
+        use one register.
       </small>
     </label>
   </fieldset>
@@ -149,16 +150,16 @@
       </select>
       <small class="muted">
         {% if not tempest_stations %}
-          No Tempest stations yet. <a href="{{ url_for('web.tempest_new') }}">Add one first</a>.
+          There are no Tempest stations. <a href="{{ url_for('web.tempest_new') }}">Add one first</a>.
         {% else %}
-          Manage stations on the <a href="{{ url_for('web.tempest_list') }}">Tempest</a> page;
-          each station page shows the values the hub is sending.
+          To add or change stations, go to the <a href="{{ url_for('web.tempest_list') }}">Tempest</a> page.
+          Each station page shows the values that the hub sends.
         {% endif %}
       </small>
     </label>
     <label>Sensor value
       <select name="tempest_field" id="tempest_field">
-        <option value="">— choose a value —</option>
+        <option value="">— select a value —</option>
         {% for mt, fields in tempest_groups %}
         <optgroup label="{{ mt.title }}">
           {% for f in fields %}
@@ -172,21 +173,21 @@
     <label>Store as
       <select name="tempest_unit" id="tempest_unit"></select>
       <small class="muted">
-        The hub sends metric (°C, m/s, mb, mm, km); pick the unit you want on
-        tiles, charts and reports. This becomes the monitor's unit.
+        The hub sends metric values (°C, m/s, mb, mm, km). Select the unit for the
+        tiles, graphs and reports. This becomes the unit of the monitor.
       </small>
     </label>
   </fieldset>
   <fieldset id="qlab_fields" class="group">
     <legend>QLab</legend>
-    <p class="muted">Spot asks QLab for its <em>show control broadcast</em> over OSC/UDP and records each event
-      (e.g. <code>GO 24 · intro music (Audio)</code>). It re-sends <code>/listen</code> and
-      <code>/udpKeepAlive</code> every {{ 20 }} s, since QLab forgets UDP clients after 61 s.
-      Turn on OSC access in QLab's Workspace Settings → Network.</p>
+    <p class="muted">Spot tells QLab to send its <em>show control broadcast</em> through OSC/UDP. Spot records each event
+      (for example, <code>GO 24 · intro music (Audio)</code>). Spot sends <code>/listen</code> and
+      <code>/udpKeepAlive</code> again at intervals of {{ 20 }} s, because QLab removes UDP clients after 61 s.
+      In QLab, go to Workspace Settings → Network and set OSC access to on.</p>
     <div class="form-row">
       <label>QLab host
         <input type="text" name="qlab_host" value="{{ monitor.qlab_host if monitor and monitor.qlab_host else '' }}"
-               placeholder="QLab Mac's IP, e.g. 10.0.20.15">
+               placeholder="IP address, for example, 10.0.20.15">
       </label>
       <label>OSC port
         <input type="number" name="qlab_port" min="1" max="65535"
@@ -197,12 +198,12 @@
       <label>Passcode (optional)
         <input type="text" name="qlab_passcode" maxlength="64" autocomplete="off"
                value="{{ monitor.qlab_passcode if monitor and monitor.qlab_passcode else '' }}"
-               placeholder="if the workspace's OSC access needs one">
+               placeholder="if necessary for OSC access">
       </label>
       <label>Workspace ID (optional)
         <input type="text" name="qlab_workspace" maxlength="128"
                value="{{ monitor.qlab_workspace if monitor and monitor.qlab_workspace else '' }}"
-               placeholder="blank = the front workspace">
+               placeholder="empty = the front workspace">
       </label>
     </div>
     <div class="field">
@@ -210,7 +211,7 @@
       <div class="check-grid">
         {% for e in qlab_events %}
         <label class="checkbox"><input type="checkbox" name="qlab_events" value="{{ e.key }}"
-          {% if e.key in qlab_selected %}checked{% endif %}> {{ e.label }}{% if e.key == 'playhead' %} <span class="muted">(busy: every playhead move)</span>{% endif %}</label>
+          {% if e.key in qlab_selected %}checked{% endif %}> {{ e.label }}{% if e.key == 'playhead' %} <span class="muted">(many lines: one for each movement of the playhead)</span>{% endif %}</label>
         {% endfor %}
       </div>
     </div>
@@ -224,26 +225,26 @@
     <label>Syslog app name (optional)
       <input type="text" name="syslog_app_name" maxlength="48" pattern="[A-Za-z0-9_.\-]{1,48}"
              value="{{ monitor.syslog_app_name if monitor and monitor.syslog_app_name else '' }}"
-             placeholder="blank = qlab for QLab monitors, spot-log otherwise">
+             placeholder="empty = qlab for QLab monitors, spot-log for others">
     </label>
     <small class="muted">
-      {% if forward_address %}Lines go to <code>{{ forward_address }}</code> (set on
-      <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>), with this monitor's name as the host name.
-      {% else %}<span class="off">No forwarding server is set yet</span> — add one on
+      {% if forward_address %}Spot sends the lines to <code>{{ forward_address }}</code> (refer to
+      <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>). The host name is the name of this monitor.
+      {% else %}<span class="off">There is no syslog server</span>. To set one, go to
       <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>.{% endif %}
-      Spot keeps its own copy for the retention period below either way.
+      Spot always keeps its own copy for the retention period below.
     </small>
   </fieldset>
   <label id="regex_field">Value extraction regex
     <input type="text" name="value_regex"
            value="{{ monitor.value_regex if monitor and monitor.value_regex else '' }}"
-           placeholder="optional — e.g. (?P&lt;value&gt;-?\d+(?:\.\d+)?)">
+           placeholder="optional — for example, (?P&lt;value&gt;-?\d+(?:\.\d+)?)">
     <small class="muted">
-      Applied to each incoming line/payload. The first capture group named
-      <code>value</code> (or the first group, or the whole match) becomes the
-      numeric value; an optional named group <code>label</code> becomes the annotation.
-      Leave blank to use the default parser
-      (<code>92.3</code>, <code>92.3,Show Start</code>, <code>{"value":92.3}</code>, etc.).
+      Spot applies this regex to each line or payload that it receives. The first capture group with the name
+      <code>value</code> becomes the numeric value. If there is no such group, Spot uses the first group,
+      or the full match. An optional group with the name <code>label</code> becomes the label of the reading.
+      If this field is empty, Spot uses the default parser.
+      This parser can read, for example, <code>92.3</code>, <code>92.3,Show Start</code> and <code>{"value":92.3}</code>.
       <br>Examples:
       <code>(\d+(?:\.\d+)?)\s*dB</code> &nbsp;·&nbsp;
       <code>(?P&lt;value&gt;-?\d+(?:\.\d+)?)</code> &nbsp;·&nbsp;
@@ -251,17 +252,17 @@
     </small>
   </label>
   <fieldset class="group">
-    <legend>Alerts <span class="muted">(leave blank to turn off)</span></legend>
+    <legend>Alerts <span class="muted">(empty = off)</span></legend>
     <div class="form-row" id="threshold_fields">
       <label>Alert above
         <input type="number" step="any" name="alert_high"
                value="{{ monitor.alert_high if monitor and monitor.alert_high is not none else '' }}"
-               placeholder="e.g. 95">
+               placeholder="for example, 95">
       </label>
       <label>Alert below
         <input type="number" step="any" name="alert_low"
                value="{{ monitor.alert_low if monitor and monitor.alert_low is not none else '' }}"
-               placeholder="e.g. 60">
+               placeholder="for example, 60">
       </label>
       <label>Averaged over (seconds)
         <input type="number" min="0" max="86400" name="alert_window_seconds"
@@ -272,32 +273,32 @@
     <label>Alert when no data for (seconds)
       <input type="number" min="10" name="alert_stale_seconds"
              value="{{ monitor.alert_stale_seconds if monitor and monitor.alert_stale_seconds else '' }}"
-             placeholder="blank = off, e.g. 300">
+             placeholder="for example, 300 (empty = off)">
     </label>
     <small class="muted">
-      Above/below compare the average over the window (e.g. 60 s), so one
-      loud clap won't trigger an alert. Alerts show on the tile and dashboard,
-      are listed on the <a href="{{ url_for('web.alerts') }}">Alerts</a> page, go
-      to syslog, and are posted to the alert webhook when one is set up.
+      For “Alert above” and “Alert below”, Spot uses the average of the time window (for example, 60 s).
+      Thus, one short loud sound does not cause an alert. The tile, the dashboard and
+      the <a href="{{ url_for('web.alerts') }}">Alerts</a> page show the alerts.
+      Spot also sends the alerts to syslog. If an alert webhook is set up, Spot sends them there also.
     </small>
   </fieldset>
   <label>Retention (days)
     <input type="number" name="retention_days" min="1"
            value="{{ monitor.retention_days if monitor and monitor.retention_days else '' }}"
-           placeholder="{% if default_retention %}blank = use default ({{ default_retention }}d){% else %}blank = keep forever{% endif %}">
+           placeholder="{% if default_retention %}empty = use default ({{ default_retention }}d){% else %}empty = no time limit{% endif %}">
     <small class="muted">
-      Readings older than this many days are deleted by the janitor (runs hourly).
-      {% if default_retention %}Global default if blank: <strong>{{ default_retention }} days</strong>.{% endif %}
+      Spot keeps the readings for this number of days. Then the janitor, which operates one time each hour, deletes them.
+      {% if default_retention %}If this field is empty, Spot uses the global default: <strong>{{ default_retention }} days</strong>.{% endif %}
     </small>
   </label>
   <label id="decimals_field">Decimal places
     <input type="number" name="decimal_places" min="0" max="10"
            value="{{ monitor.decimal_places if monitor and monitor.decimal_places is not none else '' }}"
-           placeholder="blank = full precision">
+           placeholder="empty = full precision">
     <small class="muted">
-      Round each numeric reading to this many decimal places before storing.
-      Useful for noisy float32 sources (e.g. <code>48.941001892089844 %</code>
-      → <code>48.9 %</code> at 1 decimal). Leave blank to keep full precision.
+      Before Spot stores a numeric reading, it rounds the reading to this number of decimal places.
+      Use this for float32 sources that give too many digits (for example, <code>48.941001892089844 %</code>
+      → <code>48.9 %</code> at 1 decimal place). If this field is empty, Spot keeps the full precision.
     </small>
   </label>
   <label class="checkbox">
@@ -325,7 +326,9 @@
     const t = sel.value;
     const logCapable = {{ log_capable_types|list|tojson }}.includes(t);
     if (t === 'qlab') kindSel.value = 'log';
-    if (!logCapable) kindSel.value = 'numeric';
+    // An amplifier monitor's kind and unit are fixed by the amp it came with.
+    const isAmp = t === 'dbamp';
+    if (!logCapable && !isAmp) kindSel.value = 'numeric';
     const isLog = kindSel.value === 'log';
     fs.style.display = (t === 'modbus') ? '' : 'none';
     tf.style.display = (t === 'tempest') ? '' : 'none';
@@ -335,10 +338,10 @@
     show('threshold_fields', !isLog);
     show('decimals_field', !isLog);
     // A Tempest monitor's unit comes from the sensor's own list below; logs have none.
-    const noUnit = t === 'tempest' || isLog;
+    const noUnit = t === 'tempest' || isLog || isAmp;
     unitField.style.display = noUnit ? 'none' : '';
     unitInput.required = !noUnit;
-    regexField.style.display = (t === 'tempest' || t === 'modbus' || isLog) ? 'none' : '';
+    regexField.style.display = (t === 'tempest' || t === 'modbus' || isLog || isAmp) ? 'none' : '';
     document.querySelector('[name=qlab_host]').required = (t === 'qlab');
   }
   sel.addEventListener('change', sync);

@@ -15,9 +15,9 @@
     <input type="number" name="port" min="1" max="65535" required
            value="{{ station.port if station else default_port }}">
     <small class="muted">
-      The Tempest hub broadcasts on <strong>{{ default_port }}</strong>. If the hub is on
-      another network and a router forwards its packets to this server, use whatever
-      destination port the router sends them to. Each station needs its own port.
+      The Tempest hub broadcasts on <strong>{{ default_port }}</strong>. It is possible that the hub is on
+      a different network and a router sends its packets to this server. If so, use the
+      destination port that the router uses. Each station must have a different port.
     </small>
   </label>
 
@@ -25,10 +25,10 @@
     <input type="text" name="serials" value="{{ station.serials if station and station.serials else '' }}"
            placeholder="e.g. ST-00012345, HB-00067890">
     <small class="muted">
-      Comma-separated device (<code>ST-…</code>, <code>AR-…</code>, <code>SK-…</code>) and/or
-      hub (<code>HB-…</code>) serial numbers. A message is accepted when either its device or
-      its hub serial is listed. Leave blank to accept everything arriving on the port. The
-      station page lists the serial numbers it has heard from.
+      Type the serial numbers of devices (<code>ST-…</code>, <code>AR-…</code>, <code>SK-…</code>), of
+      hubs (<code>HB-…</code>), or of the two types. Put commas between them. Spot accepts a message
+      if the serial number of its device or of its hub is in this list. If you keep this field empty,
+      Spot accepts all messages on the port. The station page shows the serial numbers that sent messages.
     </small>
   </label>
 
@@ -44,8 +44,8 @@
 </form>
 {% if is_new %}
 <p class="muted">
-  After saving, the station page shows every value the hub is sending; add a monitor
-  for each one you want to keep from there.
+  After you save, the station page shows all the values that the hub sends. On that page, add a monitor
+  for each value that you want to keep.
 </p>
 {% endif %}
 {% endblock %}

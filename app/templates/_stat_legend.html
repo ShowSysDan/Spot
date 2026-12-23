@@ -8,7 +8,7 @@
   {% set sound = items[0][0] in acoustic_stats %}
   <div class="stat-legend-group{{ ' acoustic' if sound }}">
     <h4>{{ title }}</h4>
-    <p class="muted">{{ intro }}{% if sound %} Which units count as sound levels is set on
+    <p class="muted">{{ intro }}{% if sound %} To select the units that are sound levels, go to
       <a href="{{ url_for('web.units_settings') }}">Setup → Units</a>.{% endif %}</p>
     <dl class="meta">
       {% for key, label, text in items %}

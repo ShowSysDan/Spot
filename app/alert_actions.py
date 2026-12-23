@@ -262,7 +262,7 @@ class ActionDispatcher(threading.Thread):
         res = send(a, job.state, job.ctx)
         if res.skipped:
             return
-        tries = f" (attempt {job.attempt + 1}/{a.retries + 1})" if a.retries else ""
+        tries = f" (try {job.attempt + 1}/{a.retries + 1})" if a.retries else ""
         if res.ok:
             log.info("alert action %s: %s %s alert_id=%d → %s%s", a.name, job.state,
                      target(a, job.state), job.alert_id, res.detail, tries)
@@ -273,7 +273,7 @@ class ActionDispatcher(threading.Thread):
                   target(a, job.state), job.alert_id, res.detail, tries,
                   f"; retrying in {a.retry_delay_seconds}s" if retry else "")
         record(a.id, f"{job.state}: failed — {res.detail}{tries}"
-                     + ("; retrying" if retry else ""))
+                     + (", Spot will try again" if retry else ""))
         if retry:
             job.attempt += 1
             job.due = time.monotonic() + a.retry_delay_seconds

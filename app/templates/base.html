@@ -56,12 +56,14 @@
       {% if full_nav %}
       <a href="{{ url_for('web.index') }}"
          class="{{ 'active' if ep == 'web.index' or (ep.startswith('web.monitor_') and ep != 'web.monitor_new') }}">Monitors</a>
+      <a href="{{ url_for('web.amp_list') }}"
+         class="{{ 'active' if ep.startswith('web.amp_') }}" title="d&amp;b amplifiers by venue">Amps</a>
       <a href="{{ url_for('web.shows') }}"
          class="{{ 'active' if ep.startswith('web.show') }}">Shows</a>
       <a href="{{ url_for('web.reports') }}"
          class="{{ 'active' if ep == 'web.reports' }}" title="Compare monitors and export PDF / CSV reports">Reports</a>
       <a href="{{ url_for('web.alerts') }}" class="{{ 'active' if ep and ep.startswith('web.alert') }}">Alerts{%
-        if spot_alert_count %} <span class="nav-badge" title="{{ spot_alert_count }} active, unacknowledged">{{ spot_alert_count }}</span>{% endif %}</a>
+        if spot_alert_count %} <span class="nav-badge" title="{{ spot_alert_count }} active, not acknowledged">{{ spot_alert_count }}</span>{% endif %}</a>
       {% if is_admin %}
       <a href="{{ url_for('web.setup') }}"
          class="{{ 'active' if ep.startswith('web.setup') or ep.startswith('web.logging') or ep.startswith('web.api_key') or ep.startswith('web.modbus_') or ep.startswith('web.tempest_') or ep.startswith('web.units') or ep == 'web.storage' }}">Setup</a>
@@ -78,7 +80,7 @@
       <a href="{{ url_for('auth.login', next=request.full_path.rstrip('?')) }}">Sign in</a>
         {% endif %}
       {% endif %}
-      <button type="button" class="theme-toggle" id="theme-toggle" title="Switch light / dark theme" aria-label="Switch light or dark theme">
+      <button type="button" class="theme-toggle" id="theme-toggle" title="Change between the light and dark themes" aria-label="Change between the light and dark themes">
         <span class="when-dark">☀</span><span class="when-light">☾</span>
       </button>
     </nav>

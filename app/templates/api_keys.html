@@ -3,22 +3,22 @@
 {% block content %}
 <h1>API keys</h1>
 <p class="muted">
-  Keys let other systems — such as 321Theater — use Spot's external API at <code>{{ request.host_url }}api/v1/</code>:
-  list monitors, pull statistics and PDF reports for any time range, and create shows.
-  The full guide is <code>docs/API.md</code> in the Spot repository.
+  With an API key, other systems (for example, 321Theater) can use the external API of Spot at <code>{{ request.host_url }}api/v1/</code>.
+  They can get the list of monitors, get statistics and PDF reports for the time range that they select, and make shows.
+  For the full instructions, refer to <code>docs/API.md</code> in the Spot repository.
 </p>
 
 {% if new_key %}
 <div class="new-key">
   <h3>New key for “{{ new_key_name }}”</h3>
-  <p>Copy it now — Spot stores only a hash, so it <strong>can't be shown again</strong>.</p>
+  <p>Copy the key immediately. Spot stores only a hash and <strong>cannot show the key again</strong>.</p>
   <p><code class="key">{{ new_key }}</code> <button type="button" class="button" data-copy="{{ new_key }}">Copy</button></p>
-  <p class="muted">Use it as <code>Authorization: Bearer {{ new_key[:10] }}…</code> or <code>X-API-Key: {{ new_key[:10] }}…</code></p>
+  <p class="muted">Use the key as <code>Authorization: Bearer {{ new_key[:10] }}…</code> or <code>X-API-Key: {{ new_key[:10] }}…</code></p>
 </div>
 {% endif %}
 
 <form method="post" class="form inline-form">
-  <label>New key name <input type="text" name="name" maxlength="120" required placeholder="e.g. 321Theater production"></label>
+  <label>New key name <input type="text" name="name" maxlength="120" required placeholder="for example, 321Theater production"></label>
   <button type="submit" class="primary">Create key</button>
 </form>
 
@@ -38,7 +38,7 @@
           <button type="submit" class="link">{{ 'Disable' if k.enabled else 'Enable' }}</button>
         </form>
         <form method="post" action="{{ url_for('web.api_key_delete', kid=k.id) }}" class="inline"
-              data-confirm="Delete API key &quot;{{ k.name }}&quot;? Anything using it will stop working.">
+              data-confirm="Delete the API key &quot;{{ k.name }}&quot;? Systems that use this key will not have access to the API.">
           <button type="submit" class="link danger">Delete</button>
         </form>
       </td>
@@ -47,7 +47,7 @@
   </tbody>
 </table>
 {% else %}
-<p class="muted">No keys yet.</p>
+<p class="muted">There are no API keys.</p>
 {% endif %}
-<p class="muted">“Last used” is updated at most every 5 minutes.</p>
+<p class="muted">Spot updates “Last used” a maximum of one time in 5 minutes.</p>
 {% endblock %}

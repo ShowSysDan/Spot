@@ -3,6 +3,58 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.18.2 — 2026-12-23
+
+No new packages, no database change: `git pull` and restart.
+
+### Changed
+- The README and the text in the web UI now follow ASD-STE100 Simplified
+  Technical English, Issue 9. The names of pages, buttons and fields are the
+  same as before, but "Colour" is now "Color".
+- Some amplifier event lines have new words, for example "Amp is on".
+
+### Fixed
+- README: removed old statements about sign-in, the timezone and the version.
+- Monitor form: the error for an incorrect retention now says that an empty
+  field uses the default.
+
+## 1.18.1 — 2026-12-23
+
+No new packages: `git pull` and restart. One column is added at start-up.
+
+### Added
+- d&b amplifiers: the active input of each channel (analog or digital, and
+  which one) is shown on the amp's page and every change of it is logged.
+
+### Changed
+- d&b amplifiers: the input signal graphs are on by default for new amps.
+- d&b amplifiers: Spot no longer asks for a serial number. An amp that moves
+  is recognised by its name and model, and its channel names are kept in the
+  *Where this amplifier has been* list.
+
+## 1.18.0 — 2026-12-23
+
+No new packages: `git pull` and restart. Two tables (`dbamps`,
+`dbamp_identities`) and two columns on `monitors` are added at start-up.
+
+### Added
+- **d&b audiotechnik amplifiers** (D90, D80, D40, D25, D20, 40D, 30D, 25D,
+  10D, 5D, 5DM) on a new *Amps* page, grouped by venue. Spot keeps one
+  read-only AES70 connection per amp and listens to what it pushes.
+  - Every amp gets an event log (status, mutes, clips, errors, presets,
+    connection), a status graph and graphs per channel for level, clips,
+    limiting and mute; input signal and gain are optional.
+  - IP, model, device name and serial number are kept with first and last
+    seen times, so an amp that moves is recognised.
+  - Bulk import from a list of addresses, a range or a network.
+  - Events can be forwarded to the syslog server.
+  - Reports, shows and the home page leave amplifier graphs out of their lists;
+    open them from the amp's page.
+- **Health checks** `/health`, `/health/amps` and `/health/amps/<id>` for
+  Uptime Kuma, plus an optional Uptime Kuma push URL per amp.
+- API: `GET /api/v1/amps` and `/api/v1/amps/{id}`. `/api/v1/monitors` leaves
+  amplifier monitors out unless called with `?amps=1`.
+
 ## 1.17.1 — 2026-12-11
 
 No new packages, no database change: `git pull` and restart.
