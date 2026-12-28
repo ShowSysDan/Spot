@@ -3,6 +3,20 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.20.0 — 2026-12-28
+
+No new packages, no change to Spot's own tables: `git pull` and restart. Sign-in
+operates as before until you set `SPOT_APP_ACCESS_ENFORCE=1`.
+
+### Added
+- **Access from 321Theater.** Spot puts its name in the list of apps of 321Theater
+  (3.110.0 or later), where an administrator selects who can open Spot. Two new
+  GRANT statements are necessary. Refer to *Access from 321Theater* in the README.
+- The setting `SPOT_APP_ACCESS_ENFORCE`. Spot adds it to `.env` with the value `0`:
+  the old rule decides, and the log shows who 321Theater would refuse. With `1`,
+  321Theater decides at sign-in and on each request. Role `admin` alone then gives no
+  access to Spot.
+
 ## 1.19.0 — 2026-12-23
 
 No new packages, no database change: `git pull` and restart.
