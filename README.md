@@ -2,7 +2,7 @@
 
 **Data acquisition, down to the last spot.**
 
-Current version: **1.19.0** — refer to [CHANGELOG.md](CHANGELOG.md). Spot shows
+Current version: **1.20.0** — refer to [CHANGELOG.md](CHANGELOG.md). Spot shows
 its version in the footer of the web UI and on all PDF reports. It also writes
 the version to the log at startup.
 
@@ -240,12 +240,13 @@ Set these variables as a minimum:
 | `SPOT_JANITOR_INTERVAL_SECONDS` | Retention-cleanup interval (default `3600`) |
 | `SPOT_DEFAULT_RETENTION_DAYS` | Global default retention. Empty = keep all data permanently |
 | `SPOT_TIMEZONE`       | Display zone for all times, 24-hour (default `America/New_York`) |
-| `SPOT_PUBLIC_URL`     | Optional. Base URL for links in webhooks, callbacks and API responses, for example `http://spot.internal:6100` |
+| `SPOT_PUBLIC_URL`     | Optional. Base URL for links in webhooks, callbacks and API responses, for example `http://spot.internal:6100`. 321Theater also shows it in its list of apps |
 | `SPOT_ALERT_WEBHOOK_URL` | Optional URL that receives alert JSON |
 | `SPOT_ALERT_INTERVAL_SECONDS` | Interval between alert evaluations (default `15`, min `5`) |
 | `SPOT_CALLBACK_ALLOW` | Optional. Hosts / CIDR ranges to which Spot can send show-report callbacks, for example `321theater.internal,10.20.0.0/16`. Empty = all, but not link-local / reserved |
 | `SPOT_ALLOWED_HOSTS` | Optional. Host names / IPs that the web UI and APIs answer to (as you type them in the address bar, without the port), for example `spot.internal,10.20.1.5`. Empty = all. Refer to [Security notes](#security-notes) |
 | `SPOT_AUTH_DB_SCHEMA` | Family sign-in: schema of the shared `users` / `app_sessions` tables in the same database, usually `shared`. Empty = no sign-in. Version 1.17.0 automatically adds it to an `.env` from a previous version. Refer to [Sign-in](#sign-in) |
+| `SPOT_APP_ACCESS_ENFORCE` | `0` (default) = the old access rule of Spot decides. `1` = 321Theater decides who can open Spot. Version 1.20.0 automatically adds it to an `.env` from a previous version. Refer to [Access from 321Theater](#access-from-321theater) |
 | `SESSION_COOKIE_SECURE` | Optional (family-wide name). `1` = sign-in cookie only through HTTPS |
 | `SESSION_COOKIE_DOMAIN` | Optional (family-wide name). Cookie domain, only to share sign-in across sub-domains |
 
@@ -358,6 +359,7 @@ This also applies if the key is empty. The file keeps its owner and permissions.
 The log (Security category, thus also syslog) shows what Spot added.
 
 Version 1.17.0 adds `SPOT_AUTH_DB_SCHEMA=shared`, which sets sign-in to on.
+Version 1.20.0 adds `SPOT_APP_ACCESS_ENFORCE=0`, which does not change sign-in.
 
 Use `.venv/bin/pip install -r requirements.txt` again only if the pull changed
 `requirements.txt` (`git diff HEAD@{1} -- requirements.txt` shows this). Use
@@ -1463,8 +1465,9 @@ accounts in 321Theater. Spot does not change them.
   an ID that it does not know.
 - **Spot makes its own decision.** Spot reads the account again (not more than one
   time in 5 minutes). It does not use permission flags that a different app put in the
-  session. An account without Spot access gets "Your account does not have access
-  to Spot" and stays signed in to the other apps.
+  session. With `SPOT_APP_ACCESS_ENFORCE=1`, 321Theater decides (refer to
+  [Access from 321Theater](#access-from-321theater)). An account without Spot access gets
+  "Your account does not have access to Spot" and stays signed in to the other apps.
 - **Location of the tables.** The tables are in the database that Spot uses
   (`SPOT_DB_*`), in the schema `SPOT_AUTH_DB_SCHEMA`. 321Theater makes these
   tables. Spot does not use DDL there. The role of Spot must have these
@@ -1489,6 +1492,9 @@ accounts in 321Theater. Spot does not change them.
 | User (`is_app_user`) | Also operate Spot. Enable / disable monitors, Modbus devices, Tempest stations and amplifiers. Poll now. Acknowledge alerts. Enable / disable / test alert actions. Create / edit / deliver / delete shows. |
 | Administrator (`is_app_admin` or role `admin`) | Also use Setup: API keys, Logging & syslog, Units, Storage, webhook test. Create / edit / delete monitors, Modbus devices, Tempest stations, amplifiers and alert actions. Purge or delete the data of a monitor. Only administrators see *Setup* and *+ New monitor* in the menu. |
 
+The last two rows show the old rule. With `SPOT_APP_ACCESS_ENFORCE=1`, the answer
+from 321Theater replaces the text in parentheses.
+
 If an account must change its password, Spot sends the user to 321Theater first.
 The limit for sign-in is 15 attempts each minute for each IP. Pages reply with 302
 to `/login?next=…`. The JSON for these pages replies with 401 `{"error": "sign in
@@ -1510,6 +1516,54 @@ they go to syslog with all other lines:
 | `sign-in will not work: <GRANT …>` / `sign-in unavailable: <error>` | error | the shared tables are missing / do not have the GRANT, or the database is not available |
 | `sign-in on: users and sessions in schema "shared"` | info | startup |
 | `added SPOT_AUTH_DB_SCHEMA=shared to <path>/.env …` | warning | startup, Spot added a new setting to the end of `.env` |
+| `access_mode mode=<observe / enforce>` | info | startup: who decides on access |
+| `access_would_refuse user=<name> uid=<id> reason=<reason>` | warning | `0` only: 321Theater would refuse this user |
+| `access_would_lose_admin user=<name> uid=<id> reason=not_app_admin` | warning | `0` only: this user would not be an administrator |
+| `access_refused user=<name> uid=<id> reason=<reason>` | warning | `1` only: 321Theater refused this user |
+| `access_unavailable …`, `access_not_registered …` | warning (`0`), error (`1`) | 321Theater gave no answer, or Spot could not write to its list of apps. The line shows the GRANT statements that are necessary |
+
+### Access from 321Theater
+
+321Theater 3.110.0 and later has a list of apps. An administrator selects there who
+can open each app. Spot puts its name in this list when it starts.
+`SPOT_APP_ACCESS_ENFORCE` tells Spot who decides:
+
+| Value | Who decides |
+|-------|-------------|
+| `0` (default) | The old rule: `is_app_user`, `is_app_admin` or role `admin`. Nothing changes for the users. The log shows who 321Theater would refuse |
+| `1` | 321Theater, at sign-in and on each request |
+
+With `1`, a user can open Spot only when all of these conditions are true:
+
+- The account is not locked and does not wait for approval.
+- The account has **App User** or **App Admin**.
+- The account has access to Spot in 321Theater.
+
+An **App Admin** with access to Spot is an administrator in Spot. **Role `admin` alone
+no longer gives access or administrator rights.** These persons must have App Admin
+(or App User) and access to Spot. Read-only accounts stay read-only.
+
+Spot keeps an answer for 30 seconds. Thus, a user whose access you remove is out
+after 30 seconds or less. The user gets a 403 page and stays signed in to the other
+apps. If the database gives no answer, Spot replies with 503.
+
+The role of Spot must also have these permissions:
+
+```sql
+GRANT SELECT ON shared.app_access_check TO spot_user;
+GRANT SELECT, INSERT, UPDATE ON shared.app_registry TO spot_user;
+```
+
+Do these steps in this sequence:
+
+1. Update 321Theater to 3.110.0 or later, and run the two GRANT statements.
+2. Update Spot and restart it. Leave `SPOT_APP_ACCESS_ENFORCE=0`.
+3. In 321Theater, go to **Settings → Connected Apps**, find Spot and select its users.
+4. Look at the log for `access_would_refuse` and `access_would_lose_admin`. Continue
+   when these lines show only the correct persons.
+5. Set `SPOT_APP_ACCESS_ENFORCE=1` in `.env` and restart Spot.
+
+To go back to the old rule, set the value to `0` and restart.
 
 ## Security notes
 

@@ -1,6 +1,7 @@
 """Sign-in pages and the per-request access check (only when sign-in is on).
 
-Who may reach what is decided here, by endpoint, so the policy is one list:
+Who may reach what is decided here, by endpoint, so the policy is one list
+(who is allowed in and who is an administrator: auth.py):
 
   public      machine endpoints with their own auth (ingest tokens, /api/v1
               API keys), health checks, static files, and the signage pages that players

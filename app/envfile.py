@@ -21,6 +21,11 @@ NEW_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Schema holding the shared users / app_sessions tables in this database.",
         "Blank = no sign-in (the web UI is open to anyone who can reach it).",
     )),
+    ("SPOT_APP_ACCESS_ENFORCE", "0", (
+        "Added by Spot 1.20.0: who can open Spot is selected in 321Theater (3.110.0 or",
+        "later), Settings -> Connected Apps. 0 = the old rule decides and the log shows",
+        "who 321Theater would refuse. 1 = 321Theater decides. Select the users first.",
+    )),
 )
 
 # What happened, for create_app to log once logging is set up.

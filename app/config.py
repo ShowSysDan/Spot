@@ -56,6 +56,9 @@ class Config:
     # Family sign-in: schema of the shared users / app_sessions tables in
     # this same database (normally "shared"). Blank = no login.
     auth_db_schema: str = ""
+    # Who decides on access while sign-in is on: 1 = 321Theater, 0 / blank =
+    # Spot's old rule (see auth.py). Parsed there, so a bad value gets logged.
+    app_access_enforce: str = ""
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -102,6 +105,7 @@ class Config:
             syslog_tag=(os.getenv("SPOT_SYSLOG_APP_NAME", "spot").strip() or "spot"),
             allowed_hosts=tuple(h.lower() for h in _csv(os.getenv("SPOT_ALLOWED_HOSTS", ""))),
             auth_db_schema=auth_schema,
+            app_access_enforce=os.getenv("SPOT_APP_ACCESS_ENFORCE", ""),
         )
 
     @property

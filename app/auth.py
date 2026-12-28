@@ -18,6 +18,11 @@ flags: it re-reads the user and keeps its own verdict under the session key
   view      everyone allowed in
   operate   allowed in and not is_readonly   (every POST)
   admin     is_app_admin OR role 'admin'     (Setup, API keys, monitor and device config)
+
+That is the old rule. With SPOT_APP_ACCESS_ENFORCE=1, 321Theater's answer for
+Spot ("<schema>".app_access_check, see app_access.py) replaces it for "sign in"
+and "admin", at sign-in and on each request; is_readonly still applies. With 0
+(the default) the old rule decides and the log says who would be refused.
 """
 from __future__ import annotations
 
@@ -37,7 +42,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.datastructures import CallbackDict
 from werkzeug.security import check_password_hash
 
+from .app_access import AccessUnavailable, AppAccess, parse_enforce
 from .db import get_engine
+from .version import __version__
 
 # Sign-in events go to the Security category, which reaches syslog (Setup → Logging).
 log = logging.getLogger("spot.security")
@@ -50,6 +57,9 @@ SESSION_LIFETIME = timedelta(hours=12)
 RECHECK_S = 300
 LOGIN_LIMIT, LOGIN_WINDOW_S = 15, 60
 VERDICT_KEY = "spot"
+APP_KEY = "spot"           # Spot's id in 321Theater. Permanent: a new key is a new app with no users
+APP_DESCRIPTION = ("Receives readings and events from audio processors, sensors and other equipment, "
+                   "and stores, graphs and exports them.")
 # Paths that never need a session: no database lookup at all.
 NO_SESSION_PATHS = ("/static/", "/api/")
 _USER_COLS = ("id, username, password_hash, display_name, role, must_change_password, "
@@ -62,6 +72,7 @@ SIGNIN_UNAVAILABLE = ("Sign-in is not available, because Spot cannot use the sha
 DB_UNAVAILABLE = "Sign-in is not available, because Spot cannot connect to the database. Try again after a short time."
 
 _schema: str = ""          # set by configure(); "" = sign-in off
+gate: AppAccess | None = None   # 321Theater's answer; set by configure()
 
 
 class AuthUnavailable(RuntimeError):
@@ -167,9 +178,33 @@ def _env_flag(name: str) -> bool:
     return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _access_connection():
+    """A pooled connection for app_access.py; its close() gives it back to the pool."""
+    conn = get_engine().raw_connection()
+    try:
+        conn.cursor().execute("SET LOCAL statement_timeout = 5000")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def _access_event(event: str, **fields) -> None:
+    """app_access.py's events, as lines in the Security category."""
+    if event == "access_mode":
+        level = logging.INFO
+    elif event in ("access_unavailable", "access_not_registered") and gate is not None and gate.enforce:
+        level = logging.ERROR
+    else:
+        level = logging.WARNING
+    log.log(level, "%s %s", event, " ".join(
+        f"{k}={_printable(str(v)) if k == 'user' else v}" for k, v in fields.items()))
+
+
 def configure(app, schema: str) -> None:
-    """Turn sign-in on: cookie settings and the database-backed session."""
-    global _schema
+    """Turn sign-in on: cookie settings, the database-backed session, and
+    Spot's row in 321Theater's list of apps."""
+    global _schema, gate
     _schema = schema
     domain = os.getenv("SESSION_COOKIE_DOMAIN", "").strip() or None
     if domain and not _DOMAIN_RE.match(domain):
@@ -185,6 +220,13 @@ def configure(app, schema: str) -> None:
     except AuthUnavailable:
         pass
     log.info('sign-in on: users and sessions in schema "%s"', schema)
+    cfg = app.config["SPOT"]
+    enforce, problem = parse_enforce(cfg.app_access_enforce)
+    if problem:
+        log.warning("SPOT_%s", problem)
+    gate = AppAccess(_access_connection, APP_KEY, "Spot", APP_DESCRIPTION, url=cfg.public_url,
+                     version=__version__, shared_schema=schema, enforce=enforce, notify=_access_event)
+    gate.start()
 
 
 # ── Server-side sessions in "<schema>".app_sessions ──────────────────────────
@@ -265,17 +307,36 @@ def _get_user(column: str, value) -> dict | None:
     return dict(row) if row else None
 
 
+NO_ACCESS = "Your account does not have access to Spot. Tell an administrator to enable it."
+CHANGE_PASSWORD = "You must change your password in 321Theater before you use Spot."
+
+
 def _verdict(u: dict) -> dict:
+    """The old rule (see the top of this file)."""
     allowed = bool(u.get("is_app_user") or u.get("is_app_admin") or u.get("role") == "admin")
     deny = None
     if not allowed:
-        deny = "Your account does not have access to Spot. Tell an administrator to enable it."
+        deny = NO_ACCESS
     elif u.get("must_change_password"):
-        deny = "You must change your password in 321Theater before you use Spot."
+        deny = CHANGE_PASSWORD
     return {"uid": u["id"], "at": time.time(), "deny": deny,
             "name": u.get("display_name") or u["username"],
-            "operate": allowed and not u.get("is_readonly"),
+            "operate": allowed and not u.get("is_readonly"), "readonly": bool(u.get("is_readonly")),
             "admin": bool(u.get("is_app_admin") or u.get("role") == "admin")}
+
+
+def _decide(uid: int, username, verdict: dict, fresh: bool = False) -> tuple[str | None, bool, bool]:
+    """(why refused or None, administrator?, may operate?): 321Theater's answer in enforce mode,
+    else the old rule's verdict. Raises AuthUnavailable without an answer."""
+    if gate.enforce or not verdict["deny"]:
+        try:
+            answer = gate.decide(uid, username or "", old_admin=verdict["admin"], fresh=fresh)
+        except AccessUnavailable:
+            raise AuthUnavailable(SIGNIN_UNAVAILABLE) from None
+        if answer is not None:
+            deny = CHANGE_PASSWORD if answer.reason == "must_change_password" else NO_ACCESS
+            return (None if answer.allowed else deny), answer.is_admin, not verdict["readonly"]
+    return verdict["deny"], bool(verdict["admin"]), bool(verdict["operate"])
 
 
 def current_user() -> dict | None:
@@ -287,7 +348,8 @@ def current_user() -> dict | None:
     if not getattr(session, "skip", False) and "user_id" in session:
         v = session.get(VERDICT_KEY)
         if (not isinstance(v, dict) or v.get("uid") != session["user_id"]
-                or not isinstance(v.get("at"), (int, float)) or time.time() - v["at"] > RECHECK_S):
+                or not isinstance(v.get("at"), (int, float)) or time.time() - v["at"] > RECHECK_S
+                or (gate.enforce and "readonly" not in v)):   # kept by a version before 1.20.0
             u = _get_user("id", session["user_id"])
             if u is None:               # account deleted: the shared session is void everywhere
                 log.info("session of deleted user id=%s cleared", session.get("user_id"))
@@ -295,9 +357,11 @@ def current_user() -> dict | None:
             else:
                 v = session[VERDICT_KEY] = _verdict(u)
         if "user_id" in session:
+            g.spot_user = None          # no answer: the 503 page must not ask again
+            deny, is_admin, can_operate = _decide(v["uid"], session.get("username"), v)
             user = {"user_id": session["user_id"], "username": session.get("username"),
-                    "display_name": v["name"], "deny": v["deny"],
-                    "can_operate": bool(v["operate"]), "is_admin": bool(v["admin"])}
+                    "display_name": v["name"], "deny": deny,
+                    "can_operate": can_operate, "is_admin": is_admin}
     g.spot_user = user
     return user
 
@@ -339,9 +403,13 @@ def attempt_login(username: str, password: str, ip: str) -> tuple[bool, str, int
         log.warning("login failed user=%s ip=%s", _printable(username), ip)
         return False, "The username or the password is not correct.", 200
     verdict = _verdict(user)
-    if verdict["deny"]:
-        log.warning("login refused user=%s ip=%s reason=%s", user["username"], ip, verdict["deny"])
-        return False, verdict["deny"], 200
+    try:
+        deny, _, _ = _decide(user["id"], user["username"], verdict, fresh=True)
+    except AuthUnavailable as exc:
+        return False, str(exc), 503
+    if deny:
+        log.warning("login refused user=%s ip=%s reason=%s", user["username"], ip, deny)
+        return False, deny, 403 if gate.enforce else 200
     session.clear()                             # session fixation: fresh sid on every sign-in
     session.sid, session.new = secrets.token_urlsafe(32), True
     session.update(user_id=user["id"], username=user["username"], display_name=verdict["name"],
