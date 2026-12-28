@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Fire panels — Spot{% endblock %}
+{% block content %}
+{% set is_admin = not spot_auth or (spot_user and spot_user.is_admin) %}
+<div class="page-head">
+  <h1>Fire panels</h1>
+  <div class="page-tools">
+    {% if is_admin %}<a class="button" href="{{ url_for('web.fire_new') }}">New fire panel</a>{% endif %}
+  </div>
+</div>
+{% if not panels %}
+  <div class="empty">
+    <h2>No fire panels yet</h2>
+    <p class="muted">Add a Siemens fire panel with the URL of the event history of its monitoring company. Spot loads the events of the
+      last 12 months, then polls the service one time each hour. It records fire alarms, troubles, test mode and normal mode.</p>
+    {% if is_admin %}<p><a class="button primary" href="{{ url_for('web.fire_new') }}">Add a fire panel</a></p>{% endif %}
+  </div>
+{% else %}
+<div class="table-scroll">
+<table class="grid">
+  <thead><tr><th>Panel</th><th>State at the last poll</th><th>Location</th><th>Last poll</th><th class="num">Events</th></tr></thead>
+  <tbody>
+  {% for p in panels %}
+    <tr>
+      <td><a href="{{ url_for('web.fire_detail', pid=p.id) }}">{{ p.name }}</a></td>
+      <td>{% include "_fire_state.html" %}</td>
+      <td>{{ p.location or '—' }}</td>
+      <td>{% if not p.enabled %}<span class="off">disabled</span>{% else %}{{ p.last_ok_ago or '—' }}{% endif %}
+        {% if p.last_error %}<div class="off">{{ p.last_error }}</div>{% endif %}</td>
+      <td class="num">{{ p.total }}{% if p.walking %}<div class="muted">loading past data…</div>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

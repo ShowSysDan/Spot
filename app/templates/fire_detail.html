@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ panel.name }} — Fire panel — Spot{% endblock %}
+{% block content %}
+{% set is_admin = not spot_auth or (spot_user and spot_user.is_admin) %}
+{% set p = panel %}
+<div class="page-head">
+  <h1>{{ panel.name }} <span class="muted">fire panel</span></h1>
+  <div class="page-tools">
+    {% for f, label in (('events', 'Events log'), ('log', 'Full log')) if monitors[f] %}
+    <a class="button" href="{{ url_for('web.monitor_dashboard', mid=monitors[f].id) }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</div>
+{% if panel.description %}<p class="muted">{{ panel.description }}</p>{% endif %}
+
+<dl class="meta">
+  <dt>State</dt>
+  <dd>{% include "_fire_state.html" %}
+    <div class="muted">At the last poll. Spot polls the monitoring company one time each hour. Do not use this page as an alarm.</div></dd>
+  <dt>Last poll</dt>
+  <dd>{% if panel.last_ok %}{{ panel.last_ok }} <span class="muted">({{ panel.last_ok_ago }})</span>{% else %}<span class="muted">no answer yet</span>{% endif %}
+    {% if panel.last_error %}<div class="off">{{ panel.last_error }}</div>{% endif %}
+    {% if not panel.enabled %}<div class="off">The fire panel is disabled.</div>
+    {% elif panel.next_poll %}<div class="muted">next poll at approximately {{ panel.next_poll }}</div>{% endif %}</dd>
+  <dt>Events</dt>
+  <dd><span id="total">{{ panel.total }}</span>{% if panel.oldest %} <span class="muted">since <span id="oldest">{{ panel.oldest }}</span></span>{% endif %}
+    {% if panel.walking %}<div id="walking">Spot loads past data back to {{ panel.walk_until }}.
+      <a href="{{ url_for('web.fire_detail', pid=panel.id) }}">Refresh the page</a> to see new events.</div>{% endif %}
+    <div class="off" id="walk-error">{{ panel.walk_error or '' }}</div>
+    {% if panel.walk_note %}<div class="muted">{{ panel.walk_note }}</div>{% endif %}</dd>
+  {% if panel.account %}<dt>Account</dt><dd><code>{{ panel.account }}</code></dd>{% endif %}
+  <dt>Location</dt><dd>{{ panel.location or '—' }}</dd>
+  <dt>Retention</dt><dd>{{ panel.retention_days }} days</dd>
+</dl>
+
+<div class="row">
+  {% if is_admin %}<a class="button" href="{{ url_for('web.fire_edit', pid=panel.id) }}">Edit</a>{% endif %}
+  <form method="post" action="{{ url_for('web.fire_poll', pid=panel.id) }}" class="inline"><button type="submit" class="button">Poll now</button></form>
+  <form method="post" action="{{ url_for('web.fire_toggle', pid=panel.id) }}" class="inline">
+    <button type="submit" class="button">{{ 'Disable' if panel.enabled else 'Enable' }}</button></form>
+  {% if is_admin %}
+  <form method="post" action="{{ url_for('web.fire_backfill', pid=panel.id) }}" class="inline"
+        data-confirm="Load the events of the last 12 months again? Spot does not add an event two times.">
+    <button type="submit" class="button">Load past data again</button></form>
+  <form method="post" action="{{ url_for('web.fire_delete', pid=panel.id) }}" class="inline"
+        data-confirm="Delete &quot;{{ panel.name }}&quot; AND all its events and logs?">
+    <button type="submit" class="button danger-btn">Delete</button></form>
+  {% endif %}
+</div>
+
+<h2>Fire alarms</h2>
+{% if not alarms %}<p class="muted">There are no fire alarms in the data.</p>
+{% else %}
+<div class="table-scroll">
+<table class="grid">
+  <thead><tr><th>Time</th><th>Alarm</th><th>Restored after</th><th>Mode</th><th>Dispatch</th><th>Test mode set</th></tr></thead>
+  <tbody>
+  {% for a in alarms %}
+    <tr><td>{{ a.at }}</td><td>{{ a.what or '—' }}</td>
+      <td>{% if a.duration %}{{ a.duration }}{% elif a.lost_restore %}<span class="muted">no restore received</span>{% else %}<span class="badge fire-alarm">not restored</span>{% endif %}</td>
+      <td>{% if a.on_test %}<span class="badge warnb">test</span>{% else %}normal{% endif %}</td>
+      <td>{{ 'after ' ~ a.dispatched if a.dispatched else '—' }}</td>
+      <td>{% if a.test_after %}after {{ a.test_after }}{% if a.test_during %} <span class="badge warnb">before the restore</span>{% endif %}{% else %}—{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+<h2>Test mode</h2>
+{% if not tests %}<p class="muted">There are no tests in the data.</p>
+{% else %}
+<details>
+<summary>{% if tests_total > tests|length %}The last {{ tests|length }} of {{ tests_total }} tests{% else %}{{ tests_total }} test{{ '' if tests_total == 1 else 's' }}{% endif %}</summary>
+<div class="table-scroll">
+<table class="grid">
+  <thead><tr><th>From</th><th>To</th><th>Duration</th><th>End</th>{% if details %}<th>Placed by</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for t in tests %}
+    <tr><td>{{ t.start }}</td><td>{{ t.end or '—' }}</td><td>{{ t.duration }}</td><td>{{ t.ended or 'in progress' }}</td>
+      {% if details %}<td>{{ t.placed_by or '—' }}</td>{% endif %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+</details>
+{% endif %}
+
+<h2 id="events">All events</h2>
+<div class="chips log-types" role="group" aria-label="Event type">
+  <a class="button {{ '' if group else 'active' }}" href="{{ url_for('web.fire_detail', pid=panel.id, _anchor='events') }}">All</a>
+  {% for key, label, n in groups if n or key == group %}
+  <a class="button {{ 'active' if key == group }}" href="{{ url_for('web.fire_detail', pid=panel.id, group=key, _anchor='events') }}">{{ label }} <span class="count">{{ n }}</span></a>
+  {% endfor %}
+</div>
+<div class="table-scroll">
+<table class="grid log-table">
+  <thead><tr><th>Time</th><th>Mode</th><th>Event</th>{% if details %}<th title="Only administrators see this column">Details</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for e in events %}
+    <tr><td class="ts">{{ e.at }}</td>
+      <td>{% if e.on_test %}<span class="badge warnb">test</span>{% else %}<span class="muted">normal</span>{% endif %}</td>
+      <td class="line {{ 'fire-line' if e.group == 'fire' }}">{{ e.line }}</td>
+      {% if details %}<td class="line muted">{{ e.details }}</td>{% endif %}</tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">There are no events.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<div class="row">
+  {% if paged %}<a class="button" href="{{ url_for('web.fire_detail', pid=panel.id, group=group or none, _anchor='events') }}">Newest events</a>{% endif %}
+  {% if older %}<a class="button" href="{{ url_for('web.fire_detail', pid=panel.id, group=group or none, before=older, _anchor='events') }}">Older events</a>{% endif %}
+</div>
+
+{% if panel.enabled and (panel.walking or not panel.known) %}
+<script>
+(function () {
+  const wasKnown = {{ panel.known|tojson }};
+  const poll = Spot.poller(async () => {
+    const res = await fetch({{ url_for('web.fire_live', pid=panel.id)|tojson }}, { cache: 'no-store' });
+    if (!res.ok) return;
+    const d = await res.json();
+    if ((d.known && !wasKnown) || (wasKnown && !d.walking)) { poll.pause(); location.reload(); return; }
+    document.getElementById('total').textContent = d.total;
+    const oldest = document.getElementById('oldest');
+    if (oldest) oldest.textContent = d.oldest;
+    document.getElementById('walk-error').textContent = d.walk_error || '';
+  }, 5000);
+})();
+</script>
+{% endif %}
+{% endblock %}

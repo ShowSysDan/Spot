@@ -43,7 +43,7 @@ RETRY_SECONDS = 15
 REFRESH_SECONDS = 30
 MAX_LINE_BYTES = 8192
 # App name when a monitor doesn't set one, by listener type ("spot-log" otherwise).
-DEFAULT_APPS = {"qlab": "qlab", "dbamp": "dbamp"}
+DEFAULT_APPS = {"qlab": "qlab", "dbamp": "dbamp", "firepanel": "firepanel"}
 _NAME_RX = re.compile(r"[^A-Za-z0-9._-]+")
 
 

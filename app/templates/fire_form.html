@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit" if panel else "New" }} fire panel — Spot{% endblock %}
+{% block content %}
+<h1>{{ "Edit" if panel else "New" }} fire panel</h1>
+<form method="post" class="form">
+  <label>Name
+    <input type="text" name="name" required maxlength="80" value="{{ panel.name if panel else '' }}" placeholder="e.g. Main fire panel">
+  </label>
+  <label>Service URL
+    <input type="text" name="url" required maxlength="2000" autocomplete="off" value="{{ panel.url if panel else '' }}"
+           placeholder="https://…?arguments=…">
+    <small class="muted">The URL of the event history of the monitoring company. You can paste the full request URL with its
+      <code>arguments</code>.</small>
+  </label>
+  <label>Arguments
+    <input type="text" name="arguments" maxlength="500" autocomplete="off" value="{{ panel.arguments if panel else '' }}"
+           placeholder="empty = from the URL">
+    <small class="muted">Necessary only if the URL does not contain them: ID, empty, start date, end date, empty, empty, account number, ID.
+      Spot replaces the two dates in each request.</small>
+  </label>
+  <label>Location
+    <input list="locations" type="text" name="location" maxlength="120" value="{{ panel.location or '' if panel else '' }}">
+    <datalist id="locations">{% for loc in locations %}<option value="{{ loc }}">{% endfor %}</datalist>
+  </label>
+  <label>Description (optional)
+    <textarea name="description" rows="2">{{ panel.description or '' if panel else '' }}</textarea>
+  </label>
+  <label>Keep data for (days)
+    <input type="number" name="retention_days" min="{{ min_retention }}" max="36500" required
+           value="{{ panel.retention_days if panel else default_retention }}">
+    <small class="muted">The minimum is {{ min_retention }} days, because Spot loads the last 12 months.</small>
+  </label>
+  <label class="checkbox"><input type="checkbox" name="syslog_forward" {% if panel and panel.syslog_forward %}checked{% endif %}>
+    Send events to the syslog server</label>
+  <small class="muted">
+    {% if forward_address %}Spot sends new lines of the <em>events</em> log to <code>{{ forward_address }}</code> as app <code>firepanel</code>. It does not send past data.
+    {% else %}<span class="off">There is no syslog server</span> — set one on
+    <a href="{{ url_for('web.logging_settings') }}#forward">Setup → Logging</a>.{% endif %}</small>
+  <label class="checkbox"><input type="checkbox" name="enabled" {% if not panel or panel.enabled %}checked{% endif %}> Enabled</label>
+  <div class="row">
+    <button type="submit" class="primary">Save</button>
+    <a href="{{ url_for('web.fire_detail', pid=panel.id) if panel else url_for('web.fire_list') }}" class="button">Cancel</a>
+  </div>
+</form>
+{% endblock %}

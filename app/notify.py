@@ -136,6 +136,30 @@ def http_request(url: str, method: str, body: bytes | None,
     return _send(url, method, body, headers, timeout, None)  # alert_actions logs
 
 
+def http_get(url: str, timeout: float, max_bytes: int) -> tuple[bytes | None, str | None]:
+    """Read a URL. Returns (body, error), one of them None. The error never
+    holds the URL (it can contain credentials). Never raises."""
+    if urllib.parse.urlsplit(url).scheme.lower() not in _ALLOWED_SCHEMES:
+        return None, "only http:// and https:// URLs are allowed"
+    req = urllib.request.Request(url, headers={"User-Agent": f"Spot/{__version__}",
+                                               "Accept": "application/json, */*;q=0.5"})
+    try:
+        with _opener.open(req, timeout=timeout) as resp:
+            body = resp.read(max_bytes + 1)
+    except urllib.error.HTTPError as e:
+        e.close()
+        return None, f"HTTP {e.code}"
+    except http.client.IncompleteRead:
+        return None, "the connection closed before the end of the response"
+    except (ValueError, http.client.InvalidURL):
+        return None, "the URL is not correct"
+    except (OSError, http.client.HTTPException) as e:
+        return None, one_line(str(e))[:300] or e.__class__.__name__
+    if len(body) > max_bytes:
+        return None, f"the response is larger than {max_bytes // 1024 // 1024} MiB"
+    return body, None
+
+
 def _header_value(text: str) -> str:
     """A string safe inside a quoted multipart header parameter."""
     return "".join(c for c in text if c >= " " and c not in '"\\\x7f')

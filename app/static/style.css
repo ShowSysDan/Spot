@@ -498,3 +498,8 @@ table.osc td:last-child { white-space: normal; word-break: break-all; }
 .amp-table th:nth-child(1) { width: 25%; }
 .amp-table th:nth-child(2) { width: 32%; }
 .amp-table td { overflow-wrap: anywhere; }
+
+/* ---- 1.21: fire panels ------------------------------------------------- */
+.log-types .active .count { color: inherit; }
+.badge.fire-alarm { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 700; }
+.log-table td.fire-line { color: var(--alarm-value); font-weight: 600; }

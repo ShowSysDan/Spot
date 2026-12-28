@@ -28,13 +28,14 @@ from .. import alert_actions
 from .. import tempest
 from .. import logforward
 from .. import qlab
+from .. import firepanel
 from ..qlab import QLabManager
 from ..dbamp import AmpManager, field_label
 from ..tempest import TempestManager
 from ..alerts import KINDS as ALERT_KINDS, active_alerts_by_monitor
 from .. import logging_config as logcfg
 from .. import units
-from ..models import Alert, AlertAction, ApiKey, DbAmp, ModbusDevice, Monitor, Reading, Show, TempestStation
+from ..models import Alert, AlertAction, ApiKey, DbAmp, FirePanel, ModbusDevice, Monitor, Reading, Show, TempestStation
 from ..notify import callback_url_problem, one_line, post_json
 from ..shows import (
     MAX_SHOW_SECONDS,
@@ -94,7 +95,11 @@ def _same_origin_posts():
     return None
 
 
-VALID_LISTENER_TYPES = ("http", "tcp", "udp", "modbus", "tempest", "qlab", "dbamp")
+VALID_LISTENER_TYPES = ("http", "tcp", "udp", "modbus", "tempest", "qlab", "dbamp", "firepanel")
+# Monitors that come with a device from its own page. What they record is fixed;
+# the monitor form changes only the rest (name, location, alerts…).
+DEVICE_TYPES = {"dbamp": ("dbamp_id", "dbamp_field"),
+                "firepanel": ("fire_panel_id", "fire_panel_field")}
 # Listener types whose messages may be stored as a log (text) instead of numbers.
 LOG_CAPABLE_TYPES = ("http", "tcp", "udp", "qlab")
 
@@ -307,9 +312,9 @@ def _monitor_form(mid: int | None):
             select(Monitor.category).where(Monitor.category.is_not(None))).all()}
             | set(SUGGESTED_CATEGORIES), key=str.lower)
     return render_template("monitor_form.html", monitor=data, is_new=mid is None,
-                           # Amplifier monitors come with their amp (Amps → New).
-                           listener_types=(("dbamp",) if data and data["listener_type"] == "dbamp"
-                                           else VALID_LISTENER_TYPES[:-1]),
+                           listener_types=((data["listener_type"],) if data and data["listener_type"] in DEVICE_TYPES
+                                           else [t for t in VALID_LISTENER_TYPES if t not in DEVICE_TYPES]),
+                           device_types=list(DEVICE_TYPES),
                            default_retention=current_app.config["SPOT"].default_retention_days,
                            modbus_devices=devices,
                            modbus_data_types=DATA_TYPES,
@@ -341,11 +346,21 @@ def monitor_delete(mid: int):
     return redirect(url_for("web.index"))
 
 
+def _fill_fire_log(s, m: Monitor) -> None:
+    """Add the lines a fire panel's log missed while it was disabled."""
+    if m.enabled and m.fire_panel_id is not None:
+        s.flush()
+        # Locked, so that the panel's worker does not add the same lines.
+        panel = s.get(FirePanel, m.fire_panel_id, with_for_update=True)
+        firepanel.sync_lines(s, panel, None, datetime.now(timezone.utc))
+
+
 @bp.route("/monitors/<int:mid>/toggle", methods=["POST"])
 def monitor_toggle(mid: int):
     with session_scope() as s:
         m = get_monitor_or_404(s, mid)
         m.enabled = not m.enabled
+        _fill_fire_log(s, m)
         info = monitor_view(m)
     if info["enabled"]:
         _manager().start_monitor(info["id"], info["name"], info["listener_type"],
@@ -1037,6 +1052,7 @@ def setup():
             "modbus": s.query(ModbusDevice).count(),
             "tempest": s.query(TempestStation).count(),
             "amps": s.query(DbAmp).count(),
+            "fire": s.query(FirePanel).count(),
             "monitors": s.query(Monitor).count(),
             "api_keys": s.query(ApiKey).filter(ApiKey.enabled.is_(True)).count(),
         }
@@ -1605,24 +1621,22 @@ def _save_monitor(mid: int | None):
         # The unit comes from the sensor's own list (°C or °F, m/s or mph, …).
         unit = _form_str("tempest_unit") or unit
 
-    # What an amplifier monitor records is fixed by the amp it came with; the
-    # rest of the form (name, location, alerts…) applies as usual.
-    amp_binding: dict = {}
+    device_binding: dict = {}
     with session_scope() as s:
         current = get_monitor_or_404(s, mid) if mid is not None else None
-        is_amp = current is not None and current.listener_type == "dbamp"
-        _check(is_amp == (listener_type == "dbamp"),
-               "An amplifier monitor comes with its amplifier (Amps page). You cannot change its type.")
-        if is_amp:
-            amp_binding = {"dbamp_id": current.dbamp_id, "dbamp_field": current.dbamp_field}
-            amp_kind, unit = current.kind, current.unit
+        is_device = current is not None and current.listener_type in DEVICE_TYPES
+        _check(listener_type == current.listener_type if is_device else listener_type not in DEVICE_TYPES,
+               "The monitor of an amplifier or a fire panel comes with that device. You cannot change its type.")
+        if is_device:
+            device_binding = {k: getattr(current, k) for k in DEVICE_TYPES[listener_type]}
+            device_kind, unit = current.kind, current.unit
 
     # QLab is always a log; Modbus and Tempest are always numbers.
     kind = "log" if listener_type == "qlab" else _form_str("kind", "numeric")
-    if is_amp:
-        kind, value_regex = amp_kind, None
+    if is_device:
+        kind, value_regex = device_kind, None
     _check(kind in ("numeric", "log"), "The selection in “Records” is not correct.")
-    _check(is_amp or kind == "numeric" or listener_type in LOG_CAPABLE_TYPES,
+    _check(is_device or kind == "numeric" or listener_type in LOG_CAPABLE_TYPES,
            "Only HTTP, TCP, UDP and QLab monitors can record a log.")
     qlab_host = qlab_passcode = qlab_workspace = qlab_events = None
     qlab_port: int | None = None
@@ -1714,7 +1728,7 @@ def _save_monitor(mid: int | None):
                       kind=kind, qlab_host=qlab_host, qlab_port=qlab_port,
                       qlab_passcode=qlab_passcode, qlab_workspace=qlab_workspace,
                       qlab_events=qlab_events, syslog_forward=syslog_forward,
-                      syslog_app_name=syslog_app_name, **amp_binding)
+                      syslog_app_name=syslog_app_name, **device_binding)
         if mid is None:
             m = Monitor(**fields)
             s.add(m)
@@ -1723,6 +1737,7 @@ def _save_monitor(mid: int | None):
             m = get_monitor_or_404(s, mid)
             for k, v in fields.items():
                 setattr(m, k, v)
+        _fill_fire_log(s, m)
         info = monitor_view(m)
         action = "created" if mid is None else "updated"
         log.info("monitor %s: %s id=%d type=%s port=%s decimals=%s retention=%s",
