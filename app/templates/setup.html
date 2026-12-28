@@ -19,6 +19,11 @@
     <p class="muted">Status, mutes, clips and levels from d&amp;b audiotechnik amplifiers through the network.</p>
     <span class="badge off">{{ counts.amps }} amplifier{{ '' if counts.amps == 1 else 's' }}</span>
   </a>
+  <a class="card setup-card" href="{{ url_for('web.fire_list') }}">
+    <h3>Fire panels</h3>
+    <p class="muted">Fire alarms, troubles and test mode, from the event history of the monitoring company.</p>
+    <span class="badge off">{{ counts.fire }} panel{{ '' if counts.fire == 1 else 's' }}</span>
+  </a>
   <a class="card setup-card" href="{{ url_for('web.storage') }}">
     <h3>Storage</h3>
     <p class="muted">Database size, rows for each monitor, and retention.</p>

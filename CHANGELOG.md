@@ -3,6 +3,23 @@
 All notable changes to Spot. The version number lives in `app/version.py`
 and is bumped with every change.
 
+## 1.21.0 — 2026-12-28
+
+No new packages: `git pull` and restart. Two tables (`fire_panels`,
+`fire_events`) and two columns on `monitors` are added at start-up.
+
+### Added
+- **Fire panels** on the new page *Fire*. Spot reads the event history of a Siemens
+  fire panel from its monitoring company.
+  - After you add a panel, Spot loads the events of the last 12 months. Then it polls
+    one time each hour. After an interruption it loads the events that it did not receive.
+  - Each panel has two logs: `log` with all events, and `events` with fire alarms,
+    troubles, supervisory signals, test mode and normal mode.
+  - The page of the panel shows the state at the last poll, each fire alarm (and if
+    the panel was on test), each test, and all events.
+  - The event history contains names, phone numbers and email addresses. The logs do
+    not contain them. When sign-in is on, only administrators see them.
+
 ## 1.20.0 — 2026-12-28
 
 No new packages, no change to Spot's own tables: `git pull` and restart. Sign-in

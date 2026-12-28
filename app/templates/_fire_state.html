@@ -1,0 +1,9 @@
+{# The state badges of one fire panel, `p` = _view() in routes/fire.py. #}
+{%- if not p.known -%}
+<span class="badge off">no data</span>
+{%- else -%}
+{% for a in p.fires %}<span class="badge fire-alarm" title="since {{ a.since }}">FIRE ALARM{{ ' · ' ~ a.what if a.what }}</span> {% endfor %}
+{%- if p.test_until %}<span class="badge warnb" title="since {{ p.test_since }}">Test mode · until {{ p.test_until }}</span> {% else %}<span class="badge ok">Normal mode</span> {% endif %}
+{%- for x in p.supervisories %}<span class="badge warnb" title="since {{ x.since }}">Supervisory</span> {% endfor %}
+{%- for t in p.troubles %}<span class="badge warnb" title="since {{ t.since }}">{{ t.what }}</span> {% endfor %}
+{%- endif -%}

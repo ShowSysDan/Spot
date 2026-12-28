@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, select
 
 from .db import session_scope
-from .models import Monitor, Reading
+from .models import FireEvent, FirePanel, Monitor, Reading
 
 log = logging.getLogger("spot.janitor")
 
@@ -63,6 +63,19 @@ def run_once(default_days: int | None = None) -> int:
             total += purge_monitor(mid, name, eff)
         except Exception:
             log.exception("janitor error monitor=%s", name)
+    return total + purge_fire_events()
+
+
+def purge_fire_events() -> int:
+    """Delete fire panel events older than their panel's own retention."""
+    total = 0
+    with session_scope() as s:
+        for pid, days in s.execute(select(FirePanel.id, FirePanel.retention_days)).all():
+            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            total += s.execute(delete(FireEvent).where(
+                FireEvent.panel_id == pid, FireEvent.ts < cutoff)).rowcount or 0
+    if total:
+        log.info("purged %d fire panel event(s)", total)
     return total
 
 

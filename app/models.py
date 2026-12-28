@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     BigInteger,
     Column,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -138,6 +139,68 @@ class DbAmpIdentity(Base):
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
+class FirePanel(Base):
+    """A fire alarm panel, read through the event-history service of the
+    company that monitors it (see firepanel.py)."""
+    __tablename__ = "fire_panels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Service URL without its `arguments` parameter, and that parameter decoded.
+    # Spot replaces the two dates in it for each request.
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    arguments: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=3650)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    # The hourly poll.
+    last_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Past data still to load: the next end date to ask for, and the date to
+    # stop at. `walk_next` is None when there is nothing left to load.
+    walk_next: Mapped[date | None] = mapped_column(Date, nullable=True)
+    walk_until: Mapped[date | None] = mapped_column(Date, nullable=True)
+    walk_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    walk_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    monitors: Mapped[list["Monitor"]] = relationship(
+        "Monitor", back_populates="fire_panel",
+        cascade="all, delete-orphan", passive_deletes=True,
+    )
+
+
+class FireEvent(Base):
+    """One entry of a fire panel's event history. `raw` is the entry as the
+    service sent it: it can hold names, phone numbers and email addresses, so
+    only administrators see it. The log lines made from it leave them out."""
+    __tablename__ = "fire_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    panel_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("fire_panels.id", ondelete="CASCADE"), nullable=False)
+    # The service has no event IDs; this hash stands in for one.
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)      # firepanel.KINDS key
+    zone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    place: Mapped[str | None] = mapped_column(Text, nullable=True)     # e.g. "FIRE TROUBLE"
+    # Test placements only.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    placed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    raw: Mapped[str] = mapped_column(Text, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("panel_id", "key", name="uq_fire_event_key"),
+        Index("ix_fire_events_panel_ts", "panel_id", "ts"),
+    )
+
+
 class Monitor(Base):
     __tablename__ = "monitors"
 
@@ -181,6 +244,16 @@ class Monitor(Base):
         index=True,
     )
     dbamp_field: Mapped[str | None] = mapped_column(String(48), nullable=True)
+
+    # Fire panel binding: "log" (every entry) or "events" (fire, trouble,
+    # supervisory, test mode and normal mode only).
+    fire_panel_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("fire_panels.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    fire_panel_field: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     decimal_places: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
@@ -229,6 +302,7 @@ class Monitor(Base):
         "TempestStation", back_populates="monitors"
     )
     dbamp: Mapped["DbAmp | None"] = relationship("DbAmp", back_populates="monitors")
+    fire_panel: Mapped["FirePanel | None"] = relationship("FirePanel", back_populates="monitors")
 
     __table_args__ = (
         UniqueConstraint("listener_type", "port", name="uq_monitor_listener_port"),

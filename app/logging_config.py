@@ -94,16 +94,18 @@ CATEGORIES: tuple[Category, ...] = (
              ("spot.ingest", "spot.api"), "warning"),
     Category("ui", "Changes in the web UI",
              "Items that a user makes, changes or deletes, with the source IP: monitors, shows, Modbus devices, "
-             "Tempest stations, amplifiers, API keys, alert acknowledgements and settings.",
+             "Tempest stations, amplifiers, fire panels, API keys, alert acknowledgements and settings.",
              ("spot.web",), "info"),
     Category("reports", "Show reports & webhooks",
              "Show reports sent to callback URLs, alert webhook posts, and their errors.",
              ("spot.shows", "spot.notify"), "info"),
-    Category("inputs", "Listeners, Modbus, Tempest, QLab & amplifiers",
+    Category("inputs", "Listeners, Modbus, Tempest, QLab, amplifiers & fire panels",
              "TCP/UDP and Tempest listeners that start, stop or cannot open their port. "
              "Modbus poll errors. Tempest messages that Spot cannot read. QLab connections "
-             "that start or stop. Amplifier status changes. Log forwarding problems.",
+             "that start or stop. Amplifier status changes. Fire panel polls that find new events or do "
+             "not work. Log forwarding problems.",
              ("spot.listeners", "spot.modbus", "spot.tempest", "spot.qlab", "spot.dbamp",
+              "spot.firepanel",
               "spot.logforward", "spot.portalloc"), "info"),
     Category("exports", "Exports",
              "CSV and PDF downloads (the data and the range).",

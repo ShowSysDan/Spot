@@ -164,6 +164,8 @@ def monitor_view(m: Monitor) -> dict[str, Any]:
         "dbamp_id": m.dbamp_id,
         "dbamp_field": m.dbamp_field,
         "dbamp_name": m.dbamp.name if m.dbamp else None,
+        "fire_panel_id": m.fire_panel_id,
+        "fire_panel_name": m.fire_panel.name if m.fire_panel else None,
         "decimal_places": m.decimal_places,
         "kind": m.kind or "numeric",
         "is_log": (m.kind or "numeric") == "log",

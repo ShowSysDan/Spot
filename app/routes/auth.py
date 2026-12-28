@@ -9,7 +9,7 @@ Who may reach what is decided here, by endpoint, so the policy is one list
               dashboards) plus the read-only data those pages poll
   admin       Setup (logging, units, storage, API keys, webhook test),
               creating / editing / deleting monitors, Modbus devices, Tempest
-              stations, amplifiers and alert actions, purging or clearing a monitor's data
+              stations, amplifiers, fire panels and alert actions, purging or clearing a monitor's data
   operate     every other POST (toggle, acknowledge, shows, poll now...):
               signed in and not read-only
   view        every other page: signed in
@@ -45,6 +45,7 @@ ADMIN_ENDPOINTS = {
     "web.modbus_new", "web.modbus_edit", "web.modbus_delete",
     "web.tempest_new", "web.tempest_edit", "web.tempest_delete",
     "web.amp_new", "web.amp_edit", "web.amp_import", "web.amp_delete", "web.amp_kuma",
+    "web.fire_new", "web.fire_edit", "web.fire_delete", "web.fire_backfill",
     "web.alert_action_new", "web.alert_action_edit", "web.alert_action_delete",
 }
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")

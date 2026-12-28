@@ -12,7 +12,7 @@
   <dd>{% if monitor.syslog_forward %}
         {% if forward_address %}<span class="ok">on</span> → <code>{{ forward_address }}</code>
         {% else %}<span class="off">on, but there is no server</span> — <a href="{{ url_for('web.logging_settings') }}#forward">set one</a>{% endif %}
-        <span class="muted">as app <code>{{ monitor.syslog_app_name or (monitor.listener_type if monitor.listener_type in ('qlab', 'dbamp') else 'spot-log') }}</code></span>
+        <span class="muted">as app <code>{{ monitor.syslog_app_name or (monitor.listener_type if monitor.listener_type in ('qlab', 'dbamp', 'firepanel') else 'spot-log') }}</code></span>
       {% else %}<span class="muted">off</span>{% endif %}</dd>
   {% else %}
   <dt>Unit</dt><dd>{{ monitor.unit }}</dd>
@@ -66,6 +66,10 @@
   <dt>Amplifier</dt>
   <dd><a href="{{ url_for('web.amp_detail', aid=monitor.dbamp_id) }}">{{ monitor.dbamp_name }}</a>
     <span class="muted">— {{ monitor.dbamp_field_label }}</span></dd>
+  {% endif %}
+  {% if monitor.fire_panel_id %}
+  <dt>Fire panel</dt>
+  <dd><a href="{{ url_for('web.fire_detail', pid=monitor.fire_panel_id) }}">{{ monitor.fire_panel_name }}</a></dd>
   {% endif %}
   {% if monitor.listener_type == 'tempest' %}
   <dt>Tempest station</dt>
@@ -221,6 +225,11 @@
 <p class="muted">
   This monitor gets its data through the connection from Spot to
   <a href="{{ url_for('web.amp_detail', aid=monitor.dbamp_id) }}">{{ monitor.dbamp_name }}</a>. It is not necessary to push data.
+</p>
+{% elif monitor.listener_type == 'firepanel' %}
+<p class="muted">
+  Spot makes the lines of this log from the events of
+  <a href="{{ url_for('web.fire_detail', pid=monitor.fire_panel_id) }}">{{ monitor.fire_panel_name }}</a>. It is not necessary to push data.
 </p>
 {% elif monitor.listener_type != 'modbus' %}
 <h2>Push examples</h2>

@@ -14,6 +14,7 @@ from .alerts import AlertEngine, open_alert_count
 from .config import Config
 from .shows import ShowReporter
 from .dbamp import AmpManager
+from .firepanel import FireManager
 from .db import dispose_engine, init_engine, init_schema
 from .janitor import JanitorThread
 from .logging_config import configure_logging, load_stored_settings
@@ -99,18 +100,21 @@ def create_app(config: Config | None = None) -> Flask:
     tempest = TempestManager(cfg)
     qlab = QLabManager(cfg)
     amps = AmpManager(cfg)
+    fire = FireManager()
     janitor = JanitorThread(cfg.janitor_interval_seconds, cfg.default_retention_days)
     app.config["SPOT_LISTENERS"] = manager
     app.config["SPOT_MODBUS"] = modbus
     app.config["SPOT_TEMPEST"] = tempest
     app.config["SPOT_QLAB"] = qlab
     app.config["SPOT_AMPS"] = amps
+    app.config["SPOT_FIRE"] = fire
     app.config["SPOT_JANITOR"] = janitor
     alerts = AlertEngine(cfg)
     show_reporter = ShowReporter(cfg)
 
     from .routes.web import bp as web_bp
     from .routes import amps as _amp_pages  # noqa: F401  (adds its pages to web_bp)
+    from .routes import fire as _fire_pages  # noqa: F401  (adds its pages to web_bp)
     from .routes.health import bp as health_bp
     from .routes.api import bp as api_bp
     from .routes.data import bp as data_bp
@@ -197,6 +201,7 @@ def create_app(config: Config | None = None) -> Flask:
     forwarder = logforward.start()
     qlab.start_enabled()
     amps.start_enabled()
+    fire.start_enabled()
     janitor.start()
     alerts.start()
     show_reporter.start()
@@ -211,6 +216,7 @@ def create_app(config: Config | None = None) -> Flask:
         tempest.shutdown()
         qlab.shutdown()
         amps.shutdown()
+        fire.shutdown()
         manager.shutdown()
         forwarder.stop()
         # Let an in-progress pass (an alert, a report callback) finish before the

@@ -48,6 +48,10 @@ the data.
   amplifier. It records status, mutes, clips and errors, and makes a graph for
   each channel. It also keeps a record of the locations of each amplifier, and
   supplies health checks to Uptime Kuma. Refer to [d&b amplifiers](#db-amplifiers).
+- **Fire panels** — Spot reads the event history of a Siemens fire panel from
+  its monitoring company. It loads the last 12 months, then polls one time each
+  hour. It records all events, and has a separate log for fire alarms, troubles,
+  test mode and normal mode. Refer to [Fire panels](#fire-panels).
 - **Log monitors** — a monitor can record text lines, not numbers.
   Logs have their own live view with a search function and an activity histogram
   (not a line graph). As with all monitors, Spot keeps the logs for a specified
@@ -398,6 +402,7 @@ migration is necessary.
 | `/modbus`, `/modbus/new`, `/modbus/<id>` | Setup → Modbus devices | Modbus TCP sensors that Spot polls |
 | `/tempest`, `/tempest/new`, `/tempest/<id>` | Setup → Tempest weather stations | Tempest hubs that Spot receives through UDP. Live view of the data that each hub sends |
 | `/amps`, `/amps/new`, `/amps/import`, `/amps/kuma`, `/amps/<id>` | Amps | d&b amplifiers by venue: status, channels, events, graphs, all locations of each unit |
+| `/fire`, `/fire/new`, `/fire/<id>` | Fire | Fire panels: state at the last poll, fire alarms, tests, all events |
 | `/health`, `/health/amps`, `/health/amps/<id>` | — | Health checks for Uptime Kuma and equivalent tools (no sign-in) |
 | `/storage` | Setup → Storage | Database size and rows for each monitor |
 | `/login`, `/logout` | your name, *Sign out* | Family sign-in (only while `SPOT_AUTH_DB_SCHEMA` is set) |
@@ -1029,7 +1034,7 @@ Spot reads the list of bound monitors from the database at intervals of 10 secon
 also reads the list immediately after a change in the UI.
 
 The form does not accept a port that is in use. If a listener cannot bind when Spot
-starts, it logs the error (category *Listeners, Modbus, Tempest, QLab & amplifiers*).
+starts, it logs the error (category *Listeners, Modbus, Tempest, QLab, amplifiers & fire panels*).
 The station page then shows the listener as *stopped*. Spot logs datagrams that are not
 JSON as warnings. Spot counts messages from devices that are not in the list, and
 messages of unknown types, as *ignored*. It then discards them.
@@ -1275,6 +1280,68 @@ another notification by default. If you must have a notification for each amp, m
 one monitor for each amp. Then put these monitors in a Kuma monitor of type
 *Group*.
 
+### Fire panels
+
+**Fire** shows Siemens fire panels. Spot does not connect to the panel. It reads the
+event history that the monitoring company gives as JSON at a URL.
+
+Spot is a record, not an alarm. It polls one time each hour, so an event can be up
+to an hour old before you see it.
+
+#### Add a fire panel
+
+*New fire panel* accepts the full request URL, with its `arguments`. You can also
+type the URL and the arguments in the two fields. Spot keeps all the arguments as
+they are, but replaces the start date (position 3) and the end date (position 4) in
+each request. The URL must operate without a sign-in.
+
+After you save the panel, Spot loads the events of the last 12 months. The service
+gives approximately 80 events in each response. Thus, Spot goes back one response
+at a time, with 5 seconds between the requests. The page of the panel shows the
+progress. If the service does not answer, Spot tries again after 1, 5, 15 and then
+60 minutes. If you restart Spot, it continues from the same date.
+
+If the service refuses the same date 5 times, Spot stops there. The page of the panel
+then shows the date.
+
+Then Spot polls one time each hour. A restart does not cause an additional poll. If
+Spot was off for some time, it also loads the events that it did not receive. *Poll
+now* polls immediately.
+
+If one day has more events than the service gives in one response, Spot cannot get
+the first events of that day. The page of the panel then shows the date.
+
+#### What Spot records
+
+| Monitor | Records |
+|---------|---------|
+| *panel* `log` | One line for each event in the event history |
+| *panel* `events` | Fire alarm and its restore, dispatch, supervisory, trouble, `TEST MODE` and `NORMAL MODE` |
+
+The two monitors are logs. You can search and export them, and send them to the
+syslog server. Spot does not send past data to the syslog server.
+
+The page of the panel also shows each fire alarm (its duration, if the panel was on
+test, and if a person set test mode before the restore), each test, and all events.
+
+- Test mode starts with *Placed on test*. It stops at the time that this event gives,
+  or when a person clears the test. Tests that overlap are one test.
+- If a fire alarm arrives before the restore of the last one (after 2 minutes or more),
+  Spot records a new alarm.
+- Trouble re-sends and status reports are only in the `log`, if the trouble is known.
+- The service gives times without a timezone. Spot reads them as US Eastern time
+  (`EVENT_TZ` in `app/firepanel.py`).
+
+#### Names and phone numbers
+
+The event history contains names, phone numbers and email addresses. Spot keeps
+them in its database, and shows them only on the page of the panel. When sign-in is
+on, only administrators see them there. When sign-in is off, all persons who have
+access to Spot see them.
+
+The lines of the two logs do not contain them, because the live dashboard of a log
+is public (refer to [Sign-in](#sign-in)).
+
 ### Reports
 
 `/reports` contains the graphs for more than one monitor and the PDF / CSV
@@ -1380,9 +1447,9 @@ defaults come from `SPOT_LOG_LEVEL`.
 | API requests | info | One line for each `/api/v1` call: method, path, status, time, size, API key name, source IP (4xx as warning, 5xx as error). Also each show that the API created / changed / deleted. |
 | Security | info | Sign-ins, sign-outs, failed / refused / rate-limited sign-ins, and sign-in not available (refer to [Sign-in](#sign-in)). Pages refused to read-only users or to users who are not administrators. Rejected or disabled API keys, and refused cross-site form posts. Ingest from sources that are not in `SPOT_INGEST_ALLOW`. Settings added to the end of `.env` at startup |
 | Data ingest | warning | Payloads with an incorrect format. At *Debug*, also each accepted reading (this gives a very large number of lines). |
-| Changes in the web UI | info | monitors, shows, Modbus devices, Tempest stations, amplifiers, API keys, acknowledgements and settings that users created / changed / deleted |
+| Changes in the web UI | info | monitors, shows, Modbus devices, Tempest stations, amplifiers, fire panels, API keys, acknowledgements and settings that users created / changed / deleted |
 | Show reports & webhooks | info | show reports sent to callback URLs, and each time that Spot tries again |
-| Listeners, Modbus, Tempest, QLab & amplifiers | info | TCP/UDP and Tempest listeners that start / stop / cannot bind. Modbus read and decode errors. Tempest datagrams that are not JSON. Status changes of amplifiers |
+| Listeners, Modbus, Tempest, QLab, amplifiers & fire panels | info | TCP/UDP and Tempest listeners that start / stop / cannot bind. Modbus read and decode errors. Tempest datagrams that are not JSON. Status changes of amplifiers. Fire panel polls with new events or errors |
 | Exports | info | CSV and PDF downloads (which monitors, which range) |
 | System | info | startup, database schema, retention purges |
 
@@ -1398,7 +1465,7 @@ The recent log is empty after a restart.
 The categories use the Python loggers `spot.*` (`spot.alerts`,
 `spot.api.access`, `spot.api.v1`, `spot.security`, `spot.ingest`,
 `spot.api`, `spot.web`, `spot.shows`, `spot.notify`, `spot.listeners`,
-`spot.modbus`, `spot.tempest`, `spot.dbamp`, `spot.data`, `spot.db`, `spot.janitor`).
+`spot.modbus`, `spot.tempest`, `spot.dbamp`, `spot.firepanel`, `spot.data`, `spot.db`, `spot.janitor`).
 The category map is in `app/logging_config.py`.
 
 ---
@@ -1424,6 +1491,10 @@ Browser ──► Flask (web UI, /api/ingest, /api/event, /data/...)
                 │     ├── AmpClient thread (per enabled d&b amplifier)
                 │     │     ↳ Subscribes over TCP, stores what the amp pushes
                 │     └── KumaPusher thread (optional push URLs)
+                │
+                ├── FireManager
+                │     └── FireClient thread (per enabled fire panel)
+                │           ↳ Polls the monitoring company hourly, loads past data
                 │
                 ├── JanitorThread (single, periodic retention enforcement)
                 │
@@ -1489,8 +1560,8 @@ accounts in 321Theater. Spot does not change them.
 |-----|-----|
 | All persons, no sign-in | Use ingest (`/api/ingest/<token>`, `/api/event/<token>`, TCP / UDP / Modbus / Tempest / QLab listeners), the external API `/api/v1` (API keys), the health checks `/health…` (names and states only) and static files. Open the **signage pages**: wall display `/wall` and monitor live dashboards `/monitors/<id>/dashboard`, and the read-only JSON that they poll (`/data/latest`, `/data/monitor/<id>/recent`, `/latest`, `/log`). Signage players cannot sign in, and thus these pages stay public. All persons who have access to Spot on the network can see live values there. |
 | Read-only account (`is_readonly`) | Look at all other pages, graphs, reports and exports. This account cannot make changes (each form post gets 403). |
-| User (`is_app_user`) | Also operate Spot. Enable / disable monitors, Modbus devices, Tempest stations and amplifiers. Poll now. Acknowledge alerts. Enable / disable / test alert actions. Create / edit / deliver / delete shows. |
-| Administrator (`is_app_admin` or role `admin`) | Also use Setup: API keys, Logging & syslog, Units, Storage, webhook test. Create / edit / delete monitors, Modbus devices, Tempest stations, amplifiers and alert actions. Purge or delete the data of a monitor. Only administrators see *Setup* and *+ New monitor* in the menu. |
+| User (`is_app_user`) | Also operate Spot. Enable / disable monitors, Modbus devices, Tempest stations, amplifiers and fire panels. Poll now. Acknowledge alerts. Enable / disable / test alert actions. Create / edit / deliver / delete shows. |
+| Administrator (`is_app_admin` or role `admin`) | Also use Setup: API keys, Logging & syslog, Units, Storage, webhook test. Create / edit / delete monitors, Modbus devices, Tempest stations, amplifiers, fire panels and alert actions. Load past fire panel data again. See the names in fire panel events. Purge or delete the data of a monitor. Only administrators see *Setup* and *+ New monitor* in the menu. |
 
 The last two rows show the old rule. With `SPOT_APP_ACCESS_ENFORCE=1`, the answer
 from 321Theater replaces the text in parentheses.
@@ -1655,6 +1726,9 @@ CREATE SCHEMA spot AUTHORIZATION spot_user;
   - the bulk import parser and the Uptime Kuma push.
 
   To record a different channel value, add an `Obj` and a `Metric`.
+- `app/firepanel.py` — fire panels: the event codes (`_BY_ID`), the request and the
+  response of the service, `derive()` (what the events mean: alarms, tests, state)
+  and the client thread. `sync_lines()` makes the two logs from the stored events.
 - `app/db.py` — To add a column to a table, add a line to the end of
   `_ADDED_COLUMNS`. Spot applies it idempotently at each start.
 - `app/routes/web.py` — form handlers have the decorator `@_form_view`. They
